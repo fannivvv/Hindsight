@@ -28,7 +28,16 @@ interface ScoreMsg {
   score: { windowStartTs: number; windowEndTargetTs: number; actualPct: number; insideP10P90: boolean; beatHold: boolean; brier: number; pinball: { mean: number }; start: { block: number; mid: number }; end: { block: number; mid: number }; swapExecuted: boolean };
 }
 interface FailureMsg { type: "forecast_failed"; agent: string; error: string }
-type Body = ForecastMsg | ExecutionMsg | ScoreMsg | FailureMsg;
+interface RequestForecastMsg {
+  type: "request_forecast"; agent: string; promptVersion: string; model: string; horizonMinutes: number;
+  request: { id: string; direction: "sell_hbar" | "buy_hbar"; sizeHbar: number; createdAt: string; round: number };
+  snapshot: { midUsdcPerHbar: number; volPct: number };
+  forecast: Forecast; check: { pNowBeatsWait: number; blocked: boolean; agentSays: "now" | "wait" };
+  limit: { valueHbar: number; windowsScored: number; fromRecord: string };
+  tier: string | null; action: "now" | "wait" | "needs_cosign" | "refused";
+}
+interface RequestScoreMsg { type: "request_score"; forecastMessageId: string; requestId: string; score: { actualPct: number; insideP10P90: boolean; nowBeatsWait: boolean; pNowBeatsWait: number; brier: number; pinball: { mean: number } } }
+type Body = ForecastMsg | ExecutionMsg | ScoreMsg | FailureMsg | RequestForecastMsg | RequestScoreMsg;
 interface Msg { id: string; ts: string; seqs: number[]; body: Body }
 
 // ---------- Read + reassemble the topic ----------
@@ -184,6 +193,48 @@ function rowCard(a: AgentView, r: Row): HTMLElement {
     ));
 }
 
+// ---------- User requests: the user chose the trade, Opus chooses when ----------
+function requestsSection(msgs: Msg[]): HTMLElement | null {
+  const rf = msgs.filter((m): m is Msg & { body: RequestForecastMsg } => m.body.type === "request_forecast");
+  if (!rf.length) return null;
+  const execs = new Map(msgs.filter((m) => m.body.type === "execution").map((m) => [(m.body as ExecutionMsg).forecastMessageId, m]));
+  const scores = new Map(msgs.filter((m) => m.body.type === "request_score").map((m) => [(m.body as RequestScoreMsg).forecastMessageId, m]));
+  const byReq = new Map<string, (Msg & { body: RequestForecastMsg })[]>();
+  for (const m of rf) byReq.set(m.body.request.id, [...(byReq.get(m.body.request.id) ?? []), m]);
+  const verb = (d: string) => (d === "sell_hbar" ? "Sell" : "Buy");
+  const cards = [...byReq.values()].sort((a, b) => Number(b.at(-1)!.ts) - Number(a.at(-1)!.ts)).map((rounds) => {
+    const req = rounds[0]!.body.request;
+    const last = rounds.at(-1)!.body;
+    const lastExec = execs.get(rounds.at(-1)!.id)?.body as ExecutionMsg | undefined;
+    const status = last.action === "now" ? (lastExec?.executed ? "executed by the agent on its own" : "not executed") : last.action === "needs_cosign" ? "held: needs your co-sign" : last.action === "refused" ? "refused" : "waiting";
+    return el("article", { class: `row request ${last.action}` },
+      el("div", { class: "meta" }, el("b", {}, "Your request"), ` · ${new Date(req.createdAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`),
+      el("div", { class: "req-title" }, `${verb(req.direction)} ${req.sizeHbar} HBAR → ${status}`),
+      ...rounds.map((m) => {
+        const b = m.body, f = b.forecast;
+        const sc = scores.get(m.id); const s = sc ? (sc.body as RequestScoreMsg).score : undefined;
+        const ex = execs.get(m.id); const exb = ex?.body as ExecutionMsg | undefined;
+        const decided = b.action === "wait" ? (b.check.blocked ? "WAIT (code: p below 0.5)" : "WAIT") : b.action === "now" ? `NOW, ${b.request.sizeHbar} HBAR is within its earned ${Math.round(b.limit.valueHbar)} HBAR, so it acts alone` : b.action === "needs_cosign" ? `NOW, but ${b.request.sizeHbar} HBAR is above its earned ${Math.round(b.limit.valueHbar)} HBAR: held for your co-sign (logged, not executed)` : `NOW, but ${b.request.sizeHbar} HBAR is over 3× its earned ${Math.round(b.limit.valueHbar)} HBAR: refused`;
+        return el("div", { class: "req-round" },
+          el("div", { class: "meta" }, `${b.agent} · round ${b.request.round} · ${when(m.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC`),
+          el("blockquote", {}, `“${f.reason}”`),
+          el("div", { class: "pred" }, band(f, s?.actualPct),
+            el("div", {},
+              el("div", {}, `${Math.round(f.p_beat_hold * 100)}% sure executing now beats waiting 15 min · predicted ${pct(f.p10_pct)} to ${pct(f.p90_pct)}`),
+              s ? el("div", { class: "outcome" }, `Actual ${pct(s.actualPct, 3)} → now ${s.nowBeatsWait ? "did" : "did not"} beat waiting · Brier ${s.brier.toFixed(3)}`) : el("div", { class: "pending" }, `Window ends ${when(Number(m.ts) + b.horizonMinutes * 60)}, score pending`))),
+          el("div", { class: `action ${b.action === "now" ? "trade" : b.action}` }, decided),
+          el("div", { class: "links" }, txLink(m.ts, "decision on HCS"),
+            exb?.consensusTimestamp ? [" · ", txLink(exb.consensusTimestamp, exb.executed ? `swap: sold ${exb.executedSizeHbar} HBAR` : "swap")] : null,
+            sc ? [" · ", txLink(sc.ts, "score on HCS")] : null,
+            ` · limit from ${b.limit.fromRecord}`));
+      }));
+  });
+  return el("section", { class: "requests" },
+    el("h2", { class: "tl" }, "Your requests: you choose the trade, the agent chooses when"),
+    el("p", { class: "sub" }, "Opus decides each round whether executing now beats waiting 15 minutes (the fee is paid either way). Its earned limit, from its own trading record, decides whether it may execute alone."),
+    ...cards);
+}
+
 async function render() {
   const status = document.getElementById("status")!;
   status.textContent = "reading the topic from the Hedera mirror node…";
@@ -193,6 +244,7 @@ async function render() {
     const main = document.getElementById("main")!;
     main.replaceChildren(
       el("div", { class: "agents" }, ...agents.map(agentCard)),
+      ...(requestsSection(msgs) ? [requestsSection(msgs)!] : []),
       el("h2", { class: "tl" }, "Every decision, newest first"),
       ...agents.flatMap((a) => a.rows.map((r) => ({ a, r }))).sort((x, y) => Number(y.r.f.ts) - Number(x.r.f.ts)).map(({ a, r }) => rowCard(a, r)),
       ...(failures.length ? [el("p", { class: "fail" }, `${failures.length} forecast call(s) failed and were logged as failures.`)] : []),

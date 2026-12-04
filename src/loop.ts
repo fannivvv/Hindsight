@@ -19,6 +19,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { CONFIG } from "./config.js";
 import { Executor } from "./executor.js";
 import { realForecaster, runRound, scorePending, assertTopicAllowed } from "./run.js";
+import { runRequests, scoreRequests } from "./request.js";
+import { Market } from "./market.js";
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
 const stress = process.argv.includes("--stress");
@@ -49,6 +51,7 @@ let nextRoundAt = Date.now();
 while (!stopping) {
   try {
     for (const l of await scorePending(topic, ex)) log(`score logged ${l.consensusTimestamp} (${l.messageId})`);
+    if (!stress) for (const l of await scoreRequests(topic, ex)) log(`request score logged ${l.consensusTimestamp} (${l.messageId})`);
   } catch (e) { log(`SCORING ERROR: ${(e as Error).message}`); }
 
   if (!stopping && rounds < maxRounds && Date.now() >= nextRoundAt) {
@@ -56,11 +59,14 @@ while (!stopping) {
     if (nextRoundAt < Date.now()) nextRoundAt = Date.now() + ROUND_MS; // after a long stall, don't burst
     attempts++;
     try {
-      const results = await runRound(topic, agents, realForecaster, ex);
+      const market = await new Market().snapshot(); // one snapshot per round, shared by agents and requests
+      const results = await runRound(topic, agents, realForecaster, ex, market);
       rounds++;
       for (const r of results) {
         log(`round ${rounds} ${r.agent}: ${r.failure ? `FORECAST FAILED (logged ${r.failure.messageId})` : `${r.summary} | forecast ${r.forecast!.consensusTimestamp}${r.execution ? `, execution ${r.execution.consensusTimestamp}` : ""}`}`);
       }
+      // User requests (Opus decides now or wait), on the same snapshot. Never on the stress topic.
+      if (!stress) for (const line of await runRequests(topic, ex, market)) log(line);
     } catch (e) { log(`ROUND ATTEMPT ${attempts} ERROR (not counted): ${(e as Error).message}`); }
   }
   if (rounds >= maxRounds && Date.now() > nextRoundAt + (CONFIG.horizonMinutes * 60 + 200) * 1000) break; // last window scored

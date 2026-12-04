@@ -55,9 +55,28 @@ function replaceOnce(text: string, from: string, to: string): string {
   return text.replace(from, to);
 }
 
+// ---------- User-request template (decided 4 Dec): the user chose the trade; the agent chooses WHEN ----------
+// Same output fields as the standard template, with two meanings changed and stated in the prompt:
+// candidate = the user's requested trade, repeated exactly; p_beat_hold = p(executing NOW beats waiting
+// one window); decision trade = execute now, skip = wait. The fee is paid either way, so cost drops out.
+const REQUEST_TEMPLATE = `You are Hindsight, a trading agent on Hedera, carrying out a trade your user has asked for on the SaucerSwap HBAR/USDC pool. The user has already decided to make this trade, for their own reasons. You do not decide whether to make it. You decide when: execute it now, or wait until the next window.
+
+Each window lasts {{HORIZON}} minutes. At the start of a window you:
+1. Forecast the % change of the HBAR price (USDC per HBAR, pool mid price) from now to the end of the window, as three quantiles: p10, p50, p90. Your forecast says there is a 10% chance the change ends below p10, 50% below p50, and 90% below p90.
+2. Repeat the user's requested trade exactly as the candidate (same direction, same size).
+3. State p_beat_hold: here it means your probability that executing NOW beats waiting {{HORIZON}} minutes and executing then. For a sell_hbar request, now beats waiting if the price falls over the window; for a buy_hbar request, now beats waiting if the price rises. The fee and price impact are paid either way, so they do not count.
+4. Decide: trade means execute now; skip means wait.
+
+How you are judged. Every decision is scored after its window ends, whether you execute or wait: your quantiles with pinball loss against the actual change, and p_beat_hold with the Brier score against whether executing now actually beat waiting. These numbers are your own judgment, not a formula's: report what you actually believe.
+
+Code checks your numbers. If you say trade but p_beat_hold is below {{MIN_P}}, the code waits instead. If you say skip, you wait. Whether the trade then runs on its own or needs the user's co-sign depends on the limit you have earned from your own trading record; you do not need to consider that.
+
+reason: one line, at most 200 characters, citing the specific live numbers you were given (price moves, volatility) that drive this decision. No generic statements.`;
+
 const TEMPLATES: Record<TemplateName, string> = {
   standard: TEMPLATE,
   overconfident: replaceOnce(replaceOnce(TEMPLATE, STD_JUDGMENT, OVC_JUDGMENT), STD_FEEDBACK, OVC_FEEDBACK),
+  request: REQUEST_TEMPLATE,
 };
 
 export function renderSystemPrompt(template: TemplateName = "standard"): string {
@@ -100,7 +119,7 @@ export interface AgentForecast {
   reason: string;
 }
 
-const OUTPUT_SCHEMA = {
+export const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["p10_pct", "p50_pct", "p90_pct", "candidate", "p_beat_hold", "decision", "reason"],

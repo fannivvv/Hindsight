@@ -55,6 +55,15 @@ export const CONFIG = {
     stressTopicId: "0.0.11729620", // overconfident stress test v2 (634f17af1263). v1 (2795b571f2fc) is on 0.0.11729095. Own topic so the real log stays Opus vs Sonnet (user, 4 Dec)
   },
 
+  /**
+   * User requests (decided 4 Dec): the user chooses the trade; the agent chooses WHEN (now, or wait one
+   * window). Opus only. Its earned limit comes from its AUTONOMOUS record (agent "opus", standard
+   * template); request decisions are graded and logged under their own promptVersion but never feed the
+   * ladder. Execute "now" when p(now beats waiting) >= minPBeatHold; no median test (user, 4 Dec).
+   */
+  requestAgent: { name: "opus", model: "claude-opus-5-5", effort: "high", template: "request" } as const satisfies AgentConfig,
+  requestMaxRounds: 8, // a request still waiting after this many rounds (2 h) expires, logged as expired
+
   /** Hard-skip rule thresholds (code-enforced; see forecast.ts). */
   minPBeatHold: 0.5,
 
@@ -78,7 +87,7 @@ export const CONFIG = {
   ] as const satisfies readonly AgentConfig[],
 } as const;
 
-export type TemplateName = "standard" | "overconfident";
+export type TemplateName = "standard" | "overconfident" | "request";
 export interface AgentConfig {
   name: string;
   model: string;

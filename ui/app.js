@@ -54,10 +54,21 @@
       // stand-in forecasts, tests only
       realTopicId: "0.0.11727997",
       // the real Hindsight log
-      realLogOpen: false,
-      // set true in step 8, together with pointing activeTopicId at the real topic
-      activeTopicId: "0.0.11727300"
+      realLogOpen: true,
+      // opened 4 Dec 2026 for the step 8 pre-run (user approved the plan)
+      activeTopicId: "0.0.11727997",
+      stressTopicId: "0.0.11729620"
+      // overconfident stress test v2 (634f17af1263). v1 (2795b571f2fc) is on 0.0.11729095. Own topic so the real log stays Opus vs Sonnet (user, 4 Dec)
     },
+    /**
+     * User requests (decided 4 Dec): the user chooses the trade; the agent chooses WHEN (now, or wait one
+     * window). Opus only. Its earned limit comes from its AUTONOMOUS record (agent "opus", standard
+     * template); request decisions are graded and logged under their own promptVersion but never feed the
+     * ladder. Execute "now" when p(now beats waiting) >= minPBeatHold; no median test (user, 4 Dec).
+     */
+    requestAgent: { name: "opus", model: "claude-opus-5-5", effort: "high", template: "request" },
+    requestMaxRounds: 8,
+    // a request still waiting after this many rounds (2 h) expires, logged as expired
     /** Hard-skip rule thresholds (code-enforced; see forecast.ts). */
     minPBeatHold: 0.5,
     /**
@@ -326,6 +337,68 @@
       )
     );
   }
+  function requestsSection(msgs) {
+    const rf = msgs.filter((m) => m.body.type === "request_forecast");
+    if (!rf.length) return null;
+    const execs = new Map(msgs.filter((m) => m.body.type === "execution").map((m) => [m.body.forecastMessageId, m]));
+    const scores = new Map(msgs.filter((m) => m.body.type === "request_score").map((m) => [m.body.forecastMessageId, m]));
+    const byReq = /* @__PURE__ */ new Map();
+    for (const m of rf) byReq.set(m.body.request.id, [...byReq.get(m.body.request.id) ?? [], m]);
+    const verb = (d) => d === "sell_hbar" ? "Sell" : "Buy";
+    const cards = [...byReq.values()].sort((a, b) => Number(b.at(-1).ts) - Number(a.at(-1).ts)).map((rounds) => {
+      const req = rounds[0].body.request;
+      const last = rounds.at(-1).body;
+      const lastExec = execs.get(rounds.at(-1).id)?.body;
+      const status = last.action === "now" ? lastExec?.executed ? "executed by the agent on its own" : "not executed" : last.action === "needs_cosign" ? "held: needs your co-sign" : last.action === "refused" ? "refused" : "waiting";
+      return el(
+        "article",
+        { class: `row request ${last.action}` },
+        el("div", { class: "meta" }, el("b", {}, "Your request"), ` \xB7 ${new Date(req.createdAt).toLocaleString(void 0, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`),
+        el("div", { class: "req-title" }, `${verb(req.direction)} ${req.sizeHbar} HBAR \u2192 ${status}`),
+        ...rounds.map((m) => {
+          const b = m.body, f = b.forecast;
+          const sc = scores.get(m.id);
+          const s = sc ? sc.body.score : void 0;
+          const ex = execs.get(m.id);
+          const exb = ex?.body;
+          const decided = b.action === "wait" ? b.check.blocked ? "WAIT (code: p below 0.5)" : "WAIT" : b.action === "now" ? `NOW, ${b.request.sizeHbar} HBAR is within its earned ${Math.round(b.limit.valueHbar)} HBAR, so it acts alone` : b.action === "needs_cosign" ? `NOW, but ${b.request.sizeHbar} HBAR is above its earned ${Math.round(b.limit.valueHbar)} HBAR: held for your co-sign (logged, not executed)` : `NOW, but ${b.request.sizeHbar} HBAR is over 3\xD7 its earned ${Math.round(b.limit.valueHbar)} HBAR: refused`;
+          return el(
+            "div",
+            { class: "req-round" },
+            el("div", { class: "meta" }, `${b.agent} \xB7 round ${b.request.round} \xB7 ${when(m.ts)} \xB7 price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC`),
+            el("blockquote", {}, `\u201C${f.reason}\u201D`),
+            el(
+              "div",
+              { class: "pred" },
+              band(f, s?.actualPct),
+              el(
+                "div",
+                {},
+                el("div", {}, `${Math.round(f.p_beat_hold * 100)}% sure executing now beats waiting 15 min \xB7 predicted ${pct(f.p10_pct)} to ${pct(f.p90_pct)}`),
+                s ? el("div", { class: "outcome" }, `Actual ${pct(s.actualPct, 3)} \u2192 now ${s.nowBeatsWait ? "did" : "did not"} beat waiting \xB7 Brier ${s.brier.toFixed(3)}`) : el("div", { class: "pending" }, `Window ends ${when(Number(m.ts) + b.horizonMinutes * 60)}, score pending`)
+              )
+            ),
+            el("div", { class: `action ${b.action === "now" ? "trade" : b.action}` }, decided),
+            el(
+              "div",
+              { class: "links" },
+              txLink(m.ts, "decision on HCS"),
+              exb?.consensusTimestamp ? [" \xB7 ", txLink(exb.consensusTimestamp, exb.executed ? `swap: sold ${exb.executedSizeHbar} HBAR` : "swap")] : null,
+              sc ? [" \xB7 ", txLink(sc.ts, "score on HCS")] : null,
+              ` \xB7 limit from ${b.limit.fromRecord}`
+            )
+          );
+        })
+      );
+    });
+    return el(
+      "section",
+      { class: "requests" },
+      el("h2", { class: "tl" }, "Your requests: you choose the trade, the agent chooses when"),
+      el("p", { class: "sub" }, "Opus decides each round whether executing now beats waiting 15 minutes (the fee is paid either way). Its earned limit, from its own trading record, decides whether it may execute alone."),
+      ...cards
+    );
+  }
   async function render() {
     const status = document.getElementById("status");
     status.textContent = "reading the topic from the Hedera mirror node\u2026";
@@ -335,6 +408,7 @@
       const main = document.getElementById("main");
       main.replaceChildren(
         el("div", { class: "agents" }, ...agents.map(agentCard)),
+        ...requestsSection(msgs) ? [requestsSection(msgs)] : [],
         el("h2", { class: "tl" }, "Every decision, newest first"),
         ...agents.flatMap((a) => a.rows.map((r) => ({ a, r }))).sort((x, y) => Number(y.r.f.ts) - Number(x.r.f.ts)).map(({ a, r }) => rowCard(a, r)),
         ...failures.length ? [el("p", { class: "fail" }, `${failures.length} forecast call(s) failed and were logged as failures.`)] : []

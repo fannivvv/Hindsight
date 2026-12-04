@@ -24,6 +24,7 @@ import { Market, type MarketSnapshot } from "./market.js";
 import { scoreWindow, toFedScore, type WindowScore } from "./scorer.js";
 import { currentLimit, tierFor, type LadderWindow, type Tier } from "./limit.js";
 import { Executor, type ExecutionResult } from "./executor.js";
+import type { RequestForecastMsg, RequestScoreMsg } from "./request.js";
 import { LOG_VERSION, cmpTs, createTopic, sha256, submit, tsToSeconds, waitForMessage, type Logged } from "./hcs.js";
 
 let checks = 0;
@@ -54,7 +55,7 @@ export interface ForecastMsg {
   tier: Tier | null; // only for trades that passed the hard skip
   action: Action;
 }
-export interface ExecutionMsg extends ExecutionResult { v: number; type: "execution"; agent: string; forecastMessageId: string }
+export interface ExecutionMsg extends ExecutionResult { v: number; type: "execution"; agent: string; forecastMessageId: string; requestId?: string }
 export interface ScoreMsg {
   v: number; type: "score"; agent: string; promptVersion: string;
   forecastMessageId: string; forecastConsensusTimestamp: string;
@@ -64,7 +65,7 @@ export interface ScoreMsg {
   score: WindowScore;
 }
 export interface FailureMsg { v: number; type: "forecast_failed"; agent: string; error: string; at: string }
-export type Msg = ForecastMsg | ExecutionMsg | ScoreMsg | FailureMsg;
+export type Msg = ForecastMsg | ExecutionMsg | ScoreMsg | FailureMsg | RequestForecastMsg | RequestScoreMsg;
 
 // ---------- Local store (data/records/<topic>.jsonl) ----------
 
@@ -77,7 +78,7 @@ export function loadStore(topicId: string): StoredMsg[] {
   if (!existsSync(storePath(topicId))) return [];
   return readFileSync(storePath(topicId), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as StoredMsg);
 }
-function append(topicId: string, m: StoredMsg) {
+export function append(topicId: string, m: StoredMsg) {
   mkdirSync("data/records", { recursive: true });
   appendFileSync(storePath(topicId), JSON.stringify(m) + "\n");
 }
@@ -111,7 +112,7 @@ export function decideAction(rec: ForecastRecord, limit: number): { tier: Tier |
   return { tier, action: tier === "acts_alone" ? "trade" : tier };
 }
 
-const nowTs = () => { const ms = Date.now(); return `${Math.floor(ms / 1000)}.${String((ms % 1000) * 1_000_000).padStart(9, "0")}`; };
+export const nowTs = () => { const ms = Date.now(); return `${Math.floor(ms / 1000)}.${String((ms % 1000) * 1_000_000).padStart(9, "0")}`; };
 
 // ---------- One round ----------
 
