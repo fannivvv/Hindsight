@@ -68,7 +68,9 @@ export type Msg = ForecastMsg | ExecutionMsg | ScoreMsg | FailureMsg;
 
 // ---------- Local store (data/records/<topic>.jsonl) ----------
 
-export interface StoredMsg { logged: Logged; body: Msg; local?: { userMessage?: string } }
+// local: kept in data/records only, NOT on HCS. usage = the API's token counts for this forecast call
+// (output includes thinking), so the cost per round can be estimated.
+export interface StoredMsg { logged: Logged; body: Msg; local?: { userMessage?: string; usage?: ForecastRecord["usage"] } }
 
 const storePath = (topicId: string) => `data/records/${topicId}.jsonl`;
 export function loadStore(topicId: string): StoredMsg[] {
@@ -166,7 +168,7 @@ export async function runRound(topicId: string, agents: readonly AgentConfig[], 
       tier, action,
     };
     const fLogged = await submit(ex.operatorClient, ex.accountId, topicId, body);
-    append(topicId, { logged: fLogged, body, local: { userMessage } });
+    append(topicId, { logged: fLogged, body, local: { userMessage, usage: rec.usage } });
     const entry: (typeof out)[number] = { agent: rec.agent, forecast: fLogged };
 
     if (action === "trade") {
