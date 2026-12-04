@@ -113,20 +113,38 @@ const when = (ts: string | number) => new Date(Number(ts) * 1000).toLocaleString
 const txLink = (ts: string, label: string) => el("a", { href: `${HASHSCAN}/transaction/${ts}`, target: "_blank", rel: "noopener" }, label);
 /** An HBAR amount as logged: up to 2 decimals, no trailing zeros (156.25, 125, 468.75). */
 const hb = (x: number) => String(Number(x.toFixed(2)));
+/** Which collapsible parts the viewer has opened; kept across the 60 s refresh. */
+const openKeys = new Set<string>();
+function details(key: string, cls: string, summary: Kid, ...body: Kid[]): HTMLElement {
+  const d = el("details", { class: cls, ...(openKeys.has(key) ? { open: "" } : {}) }, el("summary", {}, summary), ...body);
+  d.addEventListener("toggle", () => { if ((d as HTMLDetailsElement).open) openKeys.add(key); else openKeys.delete(key); });
+  return d;
+}
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = (tag: string, attrs: Record<string, string | number>) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 
-function limitChart(a: AgentView): SVGSVGElement {
-  const W = 320, H = 90, P = 6;
+function limitChart(a: AgentView): HTMLElement {
+  const W = 340, H = 150, L = 34, R = 50, T = 10, B = 22;
   const pts = [CONFIG.limit.start, ...a.steps.map((s) => s.limitAfter)];
   const max = CONFIG.maxTradeHbar, min = 0;
-  const x = (i: number) => P + (i * (W - 2 * P)) / Math.max(1, pts.length - 1);
-  const y = (v: number) => H - P - ((v - min) * (H - 2 * P)) / (max - min);
-  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": `${a.name} earned limit over ${a.steps.length} scored windows` }) as SVGSVGElement;
-  s.append(svg("line", { x1: P, x2: W - P, y1: y(CONFIG.limit.start), y2: y(CONFIG.limit.start), class: "start" }));
+  const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, pts.length - 1);
+  const y = (v: number) => H - B - ((v - min) * (H - T - B)) / (max - min);
+  const text = (tx: number, ty: number, str: string, cls: string, anchor = "start") => { const t = svg("text", { x: tx, y: ty, class: cls, "text-anchor": anchor }); t.textContent = str; return t; };
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": `${a.name} earned limit over ${a.steps.length} scored windows, now ${hb(a.limitNow)} HBAR` }) as SVGSVGElement;
+  for (const v of [0, CONFIG.limit.start, max]) {
+    s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === CONFIG.limit.start ? "start" : "grid" }));
+    s.append(text(L - 5, y(v) + 3.5, String(v), "axis", "end"));
+  }
+  s.append(text(W - R - 2, y(CONFIG.limit.start) - 4, "start", "axis", "end"));
   s.append(svg("polyline", { points: pts.map((v, i) => `${x(i)},${y(v)}`).join(" "), class: "limit" }));
-  a.steps.forEach((st, i) => s.append(svg("circle", { cx: x(i + 1), cy: y(st.limitAfter), r: 2.6, class: `dot ${st.verdict.toLowerCase()}` })));
-  return s;
+  a.steps.forEach((st, i) => s.append(svg("circle", { cx: x(i + 1), cy: y(st.limitAfter), r: 4, class: `dot ${st.verdict.toLowerCase()}` })));
+  const last = pts.length - 1;
+  s.append(text(x(last) + 7, y(pts[last]!) + 4, `${hb(pts[last]!)}`, "now"));
+  s.append(text(L, H - 5, `${a.steps.length} graded windows →`, "axis"));
+  const key = (cls: string, label: string) => el("span", { class: "key" }, el("i", { class: `k ${cls}` }), label);
+  return el("figure", { class: "chartbox" },
+    el("figcaption", {}, "Earned limit (HBAR) after each graded window"), s,
+    el("div", { class: "legend" }, key("good", "GOOD: rises ×1.25"), key("neutral", "NEUTRAL: unchanged"), key("bad", "BAD: halves")));
 }
 
 function band(f: Forecast, actual?: number): SVGSVGElement {
@@ -153,16 +171,20 @@ function agentCard(a: AgentView, msgs: Msg[]): HTMLElement {
   for (const s of a.steps) counts[s.verdict]++;
   return el("section", { class: `agent ${a.template}` },
     el("header", {}, el("h2", {}, a.name), el("span", { class: "model" }, `${a.model} · prompt ${a.promptVersion}${a.template !== "standard" ? " · STRESS TEST" : ""}`)),
+    el("p", { class: "plain" }, sc.length
+      ? `Graded ${sc.length} time${sc.length === 1 ? "" : "s"}. The price landed inside its predicted range ${inside} of ${sc.length} times. Trusted to act alone up to ${hb(a.limitNow)} HBAR.`
+      : `Not graded yet. Starts trusted to act alone up to ${hb(a.limitNow)} HBAR.`),
     el("div", { class: "limit-now" }, el("span", { class: "big" }, `${hb(a.limitNow)} HBAR`), el("span", {}, " earned limit")),
     el("div", { class: "tiers" }, `Acts alone ≤ ${hb(a.limitNow)} HBAR · co-sign ≤ ${hb(3 * a.limitNow)} · refused above ${hb(3 * a.limitNow)}`),
     limitChart(a),
-    el("dl", {},
-      el("dt", {}, "Scored windows"), el("dd", {}, `${sc.length}  (good ${counts.GOOD} · neutral ${counts.NEUTRAL} · bad ${counts.BAD})`),
-      el("dt", {}, "Actual inside its 80% range"), el("dd", {}, sc.length ? `${inside}/${sc.length} (${Math.round((100 * inside) / sc.length)}%, ideal ~80%)` : "–"),
-      el("dt", {}, "Mean Brier (lower is better)"), el("dd", {}, Number.isFinite(meanBrier) ? meanBrier.toFixed(3) : "–"),
-      el("dt", {}, "Mean pinball vs normal baseline"), el("dd", {}, Number.isFinite(meanPb) ? `${meanPb.toFixed(4)} vs ${meanBase.toFixed(4)}` : "–"),
-      el("dt", {}, "Swaps executed (testnet)"), el("dd", {}, reqSwaps ? `${trades + reqSwaps} (${trades} own trade${trades === 1 ? "" : "s"} · ${reqSwaps} your request${reqSwaps === 1 ? "" : "s"})` : String(trades)),
-    ));
+    el("div", { class: "swaps" }, "Swaps executed (testnet): ", el("b", {}, reqSwaps ? `${trades + reqSwaps} (${trades} own trade${trades === 1 ? "" : "s"} · ${reqSwaps} your request${reqSwaps === 1 ? "" : "s"})` : String(trades))),
+    details(`stats-${a.name}`, "stats", "Scoring details",
+      el("dl", {},
+        el("dt", {}, "Graded windows"), el("dd", {}, `${sc.length}  (good ${counts.GOOD} · neutral ${counts.NEUTRAL} · bad ${counts.BAD})`),
+        el("dt", {}, "Actual inside its 80% range"), el("dd", {}, sc.length ? `${inside}/${sc.length} (${Math.round((100 * inside) / sc.length)}%, ideal ~80%)` : "–"),
+        el("dt", {}, "Mean Brier (lower is better)"), el("dd", {}, Number.isFinite(meanBrier) ? meanBrier.toFixed(3) : "–"),
+        el("dt", {}, "Mean pinball vs normal baseline"), el("dd", {}, Number.isFinite(meanPb) ? `${meanPb.toFixed(4)} vs ${meanBase.toFixed(4)}` : "–"),
+      )));
 }
 
 function rowCard(a: AgentView, r: Row): HTMLElement {
@@ -174,8 +196,7 @@ function rowCard(a: AgentView, r: Row): HTMLElement {
     refused: `REFUSED: ${f.candidate.size_hbar} HBAR is over 3× its earned ${hb(b.limit.valueHbar)} HBAR`,
   };
   const verdict = r.step ? el("span", { class: `verdict ${r.step.verdict.toLowerCase()}` }, `${r.step.verdict}: ${r.step.why} · limit ${hb(r.step.limitBefore)} → ${hb(r.step.limitAfter)}${r.step.gateBlockedRise ? " (rise held by the early gate)" : ""}`) : null;
-  return el("article", { class: `row ${b.action}` },
-    el("div", { class: "meta" }, el("b", {}, a.name), ` · ${when(r.f.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC · 15-min vol ${b.snapshot.volPct.toFixed(2)}%`),
+  const body: Kid[] = [
     el("blockquote", {}, `“${f.reason}”`),
     el("div", { class: "pred" },
       band(f, s?.actualPct),
@@ -190,7 +211,16 @@ function rowCard(a: AgentView, r: Row): HTMLElement {
       r.exec?.consensusTimestamp ? [" · ", txLink(r.exec.consensusTimestamp, "swap")] : null,
       r.scoreTs ? [" · ", txLink(r.scoreTs, "score on HCS")] : null,
       el("span", { class: r.limitReproduced ? "ok" : "bad" }, r.limitReproduced ? " · limit at decision reproduced ✓" : " · limit at decision NOT reproduced ✗"),
-    ));
+    )];
+  const meta = el("div", { class: "meta" }, el("b", {}, a.name), ` · ${when(r.f.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC · 15-min vol ${b.snapshot.volPct.toFixed(2)}%`);
+  // A skip whose window was NEUTRAL or isn't graded yet is one line; it opens to the full card.
+  // Trades, held/refused trades, and GOOD or BAD windows (the ones that move the limit) stay open.
+  const collapse = b.action === "skip" && (!r.step || r.step.verdict === "NEUTRAL");
+  if (!collapse) return el("article", { class: `row ${b.action}` }, meta, ...body);
+  const v = r.step ? r.step.verdict : "pending";
+  return details(`row-${r.f.id}`, "row skip-line",
+    [el("i", { class: `k ${v.toLowerCase()}` }), el("b", {}, a.name), ` · ${when(r.f.ts)} · ${b.enforcement.blocked ? "blocked" : "skipped"} ${f.candidate.direction === "sell_hbar" ? "sell" : "buy"} ${f.candidate.size_hbar} HBAR · ${Math.round(f.p_beat_hold * 100)}% sure it beats holding · `, el("span", { class: "muted" }, r.step ? `${v}, limit unchanged` : "score pending")],
+    el("div", { class: "skip-body" }, meta, ...body));
 }
 
 // ---------- User requests: the user chose the trade, Opus chooses when ----------
@@ -250,7 +280,7 @@ async function render() {
       ...(failures.length ? [el("p", { class: "fail" }, `${failures.length} forecast call(s) failed and were logged as failures.`)] : []),
     );
     const topicLink = el("a", { href: `${HASHSCAN}/topic/${TOPIC}`, target: "_blank", rel: "noopener" }, TOPIC);
-    status.replaceChildren(`${msgs.length} messages on topic `, topicLink, ` · read ${new Date().toLocaleTimeString()} · refreshes every minute`);
+    status.replaceChildren(`${msgs.length} messages on topic `, topicLink, ` · read ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })} · refreshes every minute`);
   } catch (e) {
     status.textContent = `Could not read the topic: ${(e as Error).message}`;
   }

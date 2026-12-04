@@ -31,10 +31,26 @@
   .tier.needs_cosign { background:#fbf1d9; color:var(--neutral); }
   .tier.refused { background:#f9e1de; color:var(--bad); }
   .tiers { font-size:13px; color:var(--muted); margin-bottom:6px; }
-  .chart { width:100%; height:90px; display:block; margin:4px 0 6px; }
-  .chart .limit { fill:none; stroke:var(--accent); stroke-width:2; }
-  .chart .start { stroke:var(--line); stroke-dasharray:3 3; }
+  .plain { font-size:15px; margin:10px 0 8px; line-height:1.5; }
+  .chartbox { margin:10px 0 6px; } .chartbox figcaption { font-size:12px; color:var(--muted); margin-bottom:2px; }
+  .chart { width:100%; height:auto; display:block; }
+  .chart .limit { fill:none; stroke:var(--accent); stroke-width:2.5; stroke-linejoin:round; }
+  .chart .start { stroke:#b8c0ca; stroke-dasharray:4 3; } .chart .grid { stroke:var(--line); }
+  .chart .axis { font-size:10px; fill:var(--muted); } .chart .now { font-size:13px; font-weight:700; fill:var(--ink); }
+  .chart .dot { stroke:#fff; stroke-width:1.5; }
   .chart .dot.good { fill:var(--good); } .chart .dot.bad { fill:var(--bad); } .chart .dot.neutral { fill:#b9a05a; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:2px; }
+  .k { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:0; background:#c3c8cf; }
+  .k.good { background:var(--good); } .k.bad { background:var(--bad); } .k.neutral { background:#b9a05a; }
+  .swaps { font-size:13px; color:var(--muted); margin-top:6px; } .swaps b { color:var(--ink); font-weight:600; }
+  details > summary { cursor:pointer; }
+  .stats { margin-top:8px; font-size:13px; } .stats > summary { color:var(--accent); }
+  .row.skip-line { padding:8px 14px; font-size:13px; }
+  .row.skip-line > summary { list-style:none; color:var(--ink); } .row.skip-line > summary b { text-transform:capitalize; } .row.skip-line > summary::-webkit-details-marker { display:none; }
+  .row.skip-line > summary::after { content:"show"; float:right; color:var(--accent); font-size:12px; }
+  .row.skip-line[open] > summary::after { content:"hide"; }
+  .row.skip-line[open] { padding-bottom:12px; } .skip-body { margin-top:10px; border-top:1px solid var(--line); padding-top:10px; }
+  .muted { color:var(--muted); }
   dl { display:grid; grid-template-columns:minmax(150px, 46%) 1fr; gap:2px 12px; margin:6px 0 0; font-size:13px; }
   dt { color:var(--muted); } dd { margin:0; }
   h2.tl { font-size:18px; margin:6px 0 12px; }
