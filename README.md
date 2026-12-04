@@ -17,7 +17,7 @@ Two real models, **Claude Opus 5.5** and **Claude Sonnet 5.5**, trade the same m
 You can also hand the agent a trade of your own ("sell 100 HBAR"). You choose the trade; the agent chooses **when**, now or after the next window, and the same earned limit decides whether it may execute alone. See [Your requests](#your-requests-you-choose-the-trade-the-agent-chooses-when).
 
 - **Live log (HCS topic):** [`0.0.11727997`](https://hashscan.io/testnet/topic/0.0.11727997) on Hedera testnet
-- **Timeline:** open [`ui/index.html`](ui/index.html) in a browser. It reads the topic straight from the public mirror node.
+- **Live timeline:** https://hindsight-lime-omega.vercel.app (reads the topic straight from the public mirror node; no server, no keys). To run it locally, open [`ui/index.html`](ui/index.html).
 
 ---
 
