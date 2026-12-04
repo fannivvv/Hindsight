@@ -4,13 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hindsight: an AI agent earns its autonomy</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root { --ink:#1b1f24; --muted:#5b6470; --line:#e3e6ea; --bg:#f7f8fa; --card:#fff;
           --good:#1a7f4b; --bad:#c0392b; --neutral:#8a6d1d; --accent:#2f5bd3; --range:#c9d6f7; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
   .wrap { max-width:1060px; margin:0 auto; padding:24px 20px 60px; }
-  h1 { font-size:26px; margin:0 0 4px; }
+  h1 { font-size:26px; margin:0 0 4px; display:flex; align-items:center; gap:10px; }
+  h1 img { width:34px; height:34px; }
   .sub { color:var(--muted); margin:0 0 6px; max-width:760px; }
   #status { color:var(--muted); font-size:13px; margin-bottom:18px; }
   a { color:var(--accent); }
@@ -60,7 +64,7 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Hindsight</h1>
+  <h1><img src="logo.svg" alt="">Hindsight</h1>
   <p class="sub">Before every trade, each AI agent publicly predicts how it will do against simply holding. Fifteen minutes later it is graded against real mainnet prices. Its graded record decides how much it may trade on its own: up to its earned limit it acts alone, up to 3× it needs your co-sign, beyond that it is refused.</p>
   <div id="status">loading…</div>
   <div id="main"></div>

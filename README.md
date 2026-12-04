@@ -1,3 +1,5 @@
+<img src="ui/logo.svg" width="72" alt="Hindsight logo">
+
 # Hindsight
 
 **An AI trading agent that has to earn its autonomy, one public prediction at a time.**
