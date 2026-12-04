@@ -50,8 +50,8 @@ export const CONFIG = {
   hcs: {
     devTopicId: "0.0.11727300", // stand-in forecasts, tests only
     realTopicId: "0.0.11727997", // the real Hindsight log
-    realLogOpen: false, // set true in step 8, together with pointing activeTopicId at the real topic
-    activeTopicId: "0.0.11727300",
+    realLogOpen: true, // opened 4 Dec 2026 for the step 8 pre-run (user approved the plan)
+    activeTopicId: "0.0.11727997",
   },
 
   /** Hard-skip rule thresholds (code-enforced; see forecast.ts). */
