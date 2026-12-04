@@ -1,0 +1,350 @@
+"use strict";
+(() => {
+  // src/config.ts
+  var CONFIG = {
+    /** Forecast window length. Decided 3 Dec 2026 from the 7-day measurement (data/horizon-samples-2026-12-03.json). */
+    horizonMinutes: 15,
+    // CONFIRMED by the user 4 Dec 2026 (were placeholders): maxTradeHbar, costTableSizesHbar,
+    // recentScoresFed, history windows. They are written into the prompt, so changing one changes
+    // the promptVersion and starts a separate record.
+    /** Upper limit on a proposed trade, in HBAR. Later replaced by the earned limit (step 9). */
+    maxTradeHbar: 500,
+    /** Trade sizes (HBAR) whose live cost is shown to the agent, both directions. Must not exceed maxTradeHbar. */
+    costTableSizesHbar: [50, 100, 250, 500],
+    /** How many of the agent's most recent scored windows are fed back into its prompt (item (c)). */
+    recentScoresFed: 8,
+    /**
+     * Market history shown to the agent. longStepMinutes equals the horizon so the
+     * volatility figure (a STANDARD DEVIATION of horizon-length % changes) is measured directly, not scaled.
+     */
+    history: { recentHours: 2, recentStepMinutes: 5, longHours: 24, longStepMinutes: 15 },
+    /**
+     * Earned limit (step 9, ladder rule, decided 3 Dec). See limit.ts.
+     * acts alone <= limit < needs co-sign <= cosignMultiple x limit < refused.
+     */
+    limit: {
+      start: 200,
+      // HBAR, a new agent (user's choice)
+      floor: 25,
+      upFactor: 1.25,
+      // after a GOOD window, if the gate allows
+      downFactor: 0.5,
+      // after a BAD window
+      cosignMultiple: 3,
+      goodBrierMax: 0.25,
+      // GOOD needs brier < this (plus inside P10-P90 and pinball <= baseline)
+      badBrierMin: 0.36,
+      // BAD if brier > this (or outside P10-P90)
+      gateMinWindows: 4,
+      // no rise before this many scored windows
+      gateWindow: 12,
+      // rolling coverage over the last N windows (fewer if fewer exist)
+      gateMinCoverage: 0.6,
+      // no rise if rolling P10-P90 coverage is below this
+      baselineZ: 1.2815515655446004
+      // normal 90th percentile: baseline P10/P90 = -/+ z x vol stdev, P50 = 0
+    },
+    /**
+     * HCS log topics (testnet). Decided 4 Dec: the REAL topic stays empty and the code stays pointed at
+     * the DEV topic until step 8 (pre-run). run.ts refuses the real topic while realLogOpen is false;
+     * dev-test.ts refuses it always.
+     */
+    hcs: {
+      devTopicId: "0.0.11727300",
+      // stand-in forecasts, tests only
+      realTopicId: "0.0.11727997",
+      // the real Hindsight log
+      realLogOpen: false,
+      // set true in step 8, together with pointing activeTopicId at the real topic
+      activeTopicId: "0.0.11727300"
+    },
+    /** Hard-skip rule thresholds (code-enforced; see forecast.ts). */
+    minPBeatHold: 0.5,
+    /**
+     * The competing agents (decided 3 Dec: Opus 5.5 vs Sonnet 5.5). Same instructions, same market
+     * snapshot each round; only the model differs. Each agent is fed back only its own scores.
+     * Effort "high" for both (approved for Opus; same level for Sonnet for parity).
+     */
+    agents: [
+      { name: "opus", model: "claude-opus-5-5", effort: "high", template: "standard" },
+      { name: "sonnet", model: "claude-sonnet-5-5", effort: "high", template: "standard" }
+    ],
+    /**
+     * Stress-test agents (decided 4 Dec): run ONLY on demand (forecast.ts --stress), never in the
+     * regular pre-run rounds. Same model as the real Opus agent, so the demo shows the INSTRUCTIONS
+     * caused the demotion. Own agent name + own promptVersion, so its record never mixes with the real ones.
+     */
+    stressAgents: [
+      { name: "opus-overconfident", model: "claude-opus-5-5", effort: "high", template: "overconfident" }
+    ]
+  };
+  {
+    const names = [...CONFIG.agents, ...CONFIG.stressAgents].map((a) => a.name);
+    if (new Set(names).size !== names.length) throw new Error("config: agent names must be unique (records are kept per name)");
+    if (CONFIG.agents.some((a) => a.template !== "standard")) throw new Error("config: regular agents must use the standard template");
+  }
+  if (CONFIG.costTableSizesHbar.some((s) => s > CONFIG.maxTradeHbar)) {
+    throw new Error("config: costTableSizesHbar must not exceed maxTradeHbar");
+  }
+
+  // src/rules.ts
+  function check(cond, msg) {
+    if (!cond) throw new Error(`scoring rule check failed: ${msg}`);
+  }
+  function pinball(tau, q, y) {
+    check(tau > 0 && tau < 1, "tau in (0,1)");
+    const d = y - q;
+    const loss = Math.max(tau * d, (tau - 1) * d);
+    check(loss >= 0, "pinball loss >= 0");
+    return loss;
+  }
+
+  // src/limit.ts
+  var L = CONFIG.limit;
+  var checksPassed = 0;
+  function check2(cond, msg) {
+    if (!cond) throw new Error(`limit check failed: ${msg}`);
+    checksPassed++;
+  }
+  function baselinePinball(actualPct, volPct) {
+    check2(volPct > 0 && Number.isFinite(volPct), "vol stdev positive");
+    const z = L.baselineZ;
+    return (pinball(0.1, -z * volPct, actualPct) + pinball(0.5, 0, actualPct) + pinball(0.9, z * volPct, actualPct)) / 3;
+  }
+  function classify(w) {
+    const base = baselinePinball(w.actualPct, w.volPct);
+    if (!w.insideP10P90) return { verdict: "BAD", why: "actual outside P10-P90", base };
+    if (w.brier > L.badBrierMin) return { verdict: "BAD", why: `brier ${w.brier.toFixed(3)} > ${L.badBrierMin}`, base };
+    if (w.brier >= L.goodBrierMax) return { verdict: "NEUTRAL", why: `brier ${w.brier.toFixed(3)} not < ${L.goodBrierMax}`, base };
+    if (w.pinballMean > base) return { verdict: "NEUTRAL", why: `pinball ${w.pinballMean.toFixed(4)} worse than baseline ${base.toFixed(4)}`, base };
+    return { verdict: "GOOD", why: "inside, brier < 0.25, pinball <= baseline", base };
+  }
+  function replayLadder(windows) {
+    for (let i = 1; i < windows.length; i++) check2(windows[i].windowEndTs >= windows[i - 1].windowEndTs, "windows in window-end order");
+    const steps = [];
+    let limit = L.start;
+    windows.forEach((w, i) => {
+      const { verdict, why, base } = classify(w);
+      const recent = windows.slice(Math.max(0, i + 1 - L.gateWindow), i + 1);
+      const coverage = recent.filter((x) => x.insideP10P90).length / recent.length;
+      const n = i + 1;
+      const before = limit;
+      let gateBlocked = false;
+      if (verdict === "GOOD") {
+        if (n < L.gateMinWindows || coverage < L.gateMinCoverage) gateBlocked = true;
+        else limit = Math.min(CONFIG.maxTradeHbar, limit * L.upFactor);
+      } else if (verdict === "BAD") {
+        limit = Math.max(L.floor, limit * L.downFactor);
+      }
+      check2(limit >= L.floor && limit <= Math.max(L.start, CONFIG.maxTradeHbar), "limit within floor..cap");
+      check2(verdict !== "BAD" || limit <= before, "BAD never raises the limit");
+      check2(verdict === "GOOD" || limit <= before, "only GOOD can raise the limit");
+      steps.push({ windowEndTs: w.windowEndTs, verdict, why, baselinePinball: base, rollingCoverage: coverage, windowsSoFar: n, gateBlockedRise: gateBlocked, limitBefore: before, limitAfter: limit });
+    });
+    return steps;
+  }
+  function tierFor(sizeHbar, limit) {
+    check2(sizeHbar > 0 && limit > 0, "positive size and limit");
+    if (sizeHbar <= limit) return "acts_alone";
+    if (sizeHbar <= L.cosignMultiple * limit) return "needs_cosign";
+    return "refused";
+  }
+
+  // ui/app.ts
+  var MIRROR = "https://testnet.mirrornode.hedera.com/api/v1";
+  var HASHSCAN = "https://hashscan.io/testnet";
+  var params = new URLSearchParams(location.search);
+  var TOPIC = params.get("topic") ?? CONFIG.hcs.realTopicId;
+  var DEMO_SIZE = Number(params.get("size") ?? 500);
+  async function readTopic(topic) {
+    const all = [];
+    let next = `/topics/${topic}/messages?limit=100&order=asc`;
+    while (next) {
+      const r = await fetch(MIRROR + next.replace(/^\/api\/v1/, ""));
+      if (!r.ok) throw new Error(`mirror node HTTP ${r.status}`);
+      const d = await r.json();
+      all.push(...d.messages);
+      next = d.links.next;
+    }
+    const groups = /* @__PURE__ */ new Map();
+    for (const m of all) {
+      const id = m.chunk_info ? `${m.chunk_info.initial_transaction_id.account_id}@${m.chunk_info.initial_transaction_id.transaction_valid_start}` : `seq-${m.sequence_number}`;
+      groups.set(id, [...groups.get(id) ?? [], m]);
+    }
+    const out = [];
+    for (const [id, chunks] of groups) {
+      chunks.sort((a, b) => (a.chunk_info?.number ?? 1) - (b.chunk_info?.number ?? 1));
+      if (chunks.length !== (chunks[0].chunk_info?.total ?? 1)) continue;
+      const bytes = chunks.flatMap((c) => Array.from(atob(c.message), (ch) => ch.charCodeAt(0)));
+      const text = new TextDecoder().decode(new Uint8Array(bytes));
+      try {
+        out.push({ id, ts: chunks[chunks.length - 1].consensus_timestamp, seqs: chunks.map((c) => c.sequence_number), body: JSON.parse(text) });
+      } catch {
+      }
+    }
+    return out.sort((a, b) => Number(a.ts) - Number(b.ts));
+  }
+  function derive(msgs) {
+    const forecasts = msgs.filter((m) => m.body.type === "forecast");
+    const execs = new Map(msgs.filter((m) => m.body.type === "execution").map((m) => [m.body.forecastMessageId, m.body]));
+    const scores = new Map(msgs.filter((m) => m.body.type === "score").map((m) => [m.body.forecastMessageId, m]));
+    const keys = [...new Set(forecasts.map((f) => `${f.body.agent}|${f.body.promptVersion}`))];
+    const agents = keys.map((k) => {
+      const [name, pv] = k.split("|");
+      const fs = forecasts.filter((f) => f.body.agent === name && f.body.promptVersion === pv);
+      const rows = fs.map((f) => {
+        const s = scores.get(f.id);
+        return { f, exec: execs.get(f.id), score: s?.body, scoreTs: s?.ts, limitReproduced: false };
+      });
+      const ladderWin = (r) => ({ windowEndTs: r.score.score.windowEndTargetTs, insideP10P90: r.score.score.insideP10P90, brier: r.score.score.brier, pinballMean: r.score.score.pinball.mean, actualPct: r.score.score.actualPct, volPct: r.f.body.snapshot.volPct });
+      const scored = rows.filter((r) => r.score).sort((a, b) => a.score.score.windowEndTargetTs - b.score.score.windowEndTargetTs);
+      const steps = replayLadder(scored.map(ladderWin));
+      scored.forEach((r, i) => {
+        r.step = steps[i];
+      });
+      for (const r of rows) {
+        const before = scored.filter((x) => Number(x.scoreTs) < Number(r.f.ts));
+        const lim = before.length ? replayLadder(before.map(ladderWin)).at(-1).limitAfter : CONFIG.limit.start;
+        r.limitReproduced = Math.abs(lim - r.f.body.limit.valueHbar) < 1e-9 && before.length === r.f.body.limit.windowsScored;
+      }
+      return { name, model: fs[0].body.model, promptVersion: pv, template: fs[0].body.template, rows, steps, limitNow: steps.length ? steps.at(-1).limitAfter : CONFIG.limit.start };
+    });
+    const order = (a) => a.template === "standard" ? 0 : 1;
+    agents.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+    return { agents, failures: msgs.filter((m) => m.body.type === "forecast_failed") };
+  }
+  var el = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    const add = (c) => {
+      if (Array.isArray(c)) c.forEach(add);
+      else if (c !== null && c !== void 0) e.append(c);
+    };
+    kids.forEach(add);
+    return e;
+  };
+  var pct = (x, d = 2) => `${x >= 0 ? "+" : ""}${x.toFixed(d)}%`;
+  var when = (ts) => new Date(Number(ts) * 1e3).toLocaleString(void 0, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  var txLink = (ts, label) => el("a", { href: `${HASHSCAN}/transaction/${ts}`, target: "_blank", rel: "noopener" }, label);
+  var tierLabel = { acts_alone: "acts alone", needs_cosign: "needs your co-sign", refused: "refused" };
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var svg = (tag, attrs) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    return e;
+  };
+  function limitChart(a) {
+    const W = 320, H = 90, P = 6;
+    const pts = [CONFIG.limit.start, ...a.steps.map((s2) => s2.limitAfter)];
+    const max = CONFIG.maxTradeHbar, min = 0;
+    const x = (i) => P + i * (W - 2 * P) / Math.max(1, pts.length - 1);
+    const y = (v) => H - P - (v - min) * (H - 2 * P) / (max - min);
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": `${a.name} earned limit over ${a.steps.length} scored windows` });
+    s.append(svg("line", { x1: P, x2: W - P, y1: y(CONFIG.limit.start), y2: y(CONFIG.limit.start), class: "start" }));
+    s.append(svg("polyline", { points: pts.map((v, i) => `${x(i)},${y(v)}`).join(" "), class: "limit" }));
+    a.steps.forEach((st, i) => s.append(svg("circle", { cx: x(i + 1), cy: y(st.limitAfter), r: 2.6, class: `dot ${st.verdict.toLowerCase()}` })));
+    return s;
+  }
+  function band(f, actual) {
+    const W = 300, H = 34;
+    const span = Math.max(Math.abs(f.p10_pct), Math.abs(f.p90_pct), Math.abs(actual ?? 0), 0.2) * 1.25;
+    const x = (v) => W / 2 + v / span * (W / 2 - 6);
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "band", role: "img", "aria-label": `predicted ${pct(f.p10_pct)} to ${pct(f.p90_pct)}${actual !== void 0 ? `, actual ${pct(actual)}` : ""}` });
+    s.append(svg("line", { x1: x(0), x2: x(0), y1: 4, y2: H - 4, class: "zero" }));
+    s.append(svg("rect", { x: x(f.p10_pct), y: 11, width: Math.max(2, x(f.p90_pct) - x(f.p10_pct)), height: 12, rx: 3, class: "range" }));
+    s.append(svg("line", { x1: x(f.p50_pct), x2: x(f.p50_pct), y1: 9, y2: 25, class: "median" }));
+    if (actual !== void 0) s.append(svg("circle", { cx: x(actual), cy: 17, r: 5, class: "actual" }));
+    return s;
+  }
+  function agentCard(a) {
+    const sc = a.rows.filter((r) => r.score);
+    const inside = sc.filter((r) => r.score.score.insideP10P90).length;
+    const meanBrier = sc.length ? sc.reduce((t, r) => t + r.score.score.brier, 0) / sc.length : NaN;
+    const meanPb = sc.length ? sc.reduce((t, r) => t + r.score.score.pinball.mean, 0) / sc.length : NaN;
+    const meanBase = sc.length ? sc.reduce((t, r) => t + baselinePinball(r.score.score.actualPct, r.f.body.snapshot.volPct), 0) / sc.length : NaN;
+    const trades = a.rows.filter((r) => r.exec?.executed).length;
+    const tier = tierFor(DEMO_SIZE, a.limitNow);
+    const counts = { GOOD: 0, NEUTRAL: 0, BAD: 0 };
+    for (const s of a.steps) counts[s.verdict]++;
+    return el(
+      "section",
+      { class: `agent ${a.template}` },
+      el("header", {}, el("h2", {}, a.name), el("span", { class: "model" }, `${a.model} \xB7 prompt ${a.promptVersion}${a.template !== "standard" ? " \xB7 STRESS TEST" : ""}`)),
+      el("div", { class: "limit-now" }, el("span", { class: "big" }, `${Math.round(a.limitNow)} HBAR`), el("span", {}, " earned limit, acts alone up to this")),
+      el("div", { class: `tier ${tier}` }, `A ${DEMO_SIZE} HBAR swap right now: ${tierLabel[tier]}`),
+      limitChart(a),
+      el(
+        "dl",
+        {},
+        el("dt", {}, "Scored windows"),
+        el("dd", {}, `${sc.length}  (good ${counts.GOOD} \xB7 neutral ${counts.NEUTRAL} \xB7 bad ${counts.BAD})`),
+        el("dt", {}, "Actual inside its 80% range"),
+        el("dd", {}, sc.length ? `${inside}/${sc.length} (${Math.round(100 * inside / sc.length)}%, ideal ~80%)` : "\u2013"),
+        el("dt", {}, "Mean Brier (lower is better)"),
+        el("dd", {}, Number.isFinite(meanBrier) ? meanBrier.toFixed(3) : "\u2013"),
+        el("dt", {}, "Mean pinball vs normal baseline"),
+        el("dd", {}, Number.isFinite(meanPb) ? `${meanPb.toFixed(4)} vs ${meanBase.toFixed(4)}` : "\u2013"),
+        el("dt", {}, "Swaps executed (testnet)"),
+        el("dd", {}, String(trades))
+      )
+    );
+  }
+  function rowCard(a, r) {
+    const b = r.f.body, f = b.forecast, s = r.score?.score;
+    const actionText = {
+      trade: r.exec?.executed ? `TRADED: ${f.candidate.direction === "sell_hbar" ? "sold" : "bought"} ${f.candidate.size_hbar} HBAR` : `TRADE NOT EXECUTED${r.exec?.notExecutedReason ? `: ${r.exec.notExecutedReason}` : ""}`,
+      skip: b.enforcement.blocked ? `BLOCKED by its own numbers: ${b.enforcement.blockReasons.join("; ")}` : "SKIPPED",
+      needs_cosign: `HELD: ${f.candidate.size_hbar} HBAR is above its earned ${Math.round(b.limit.valueHbar)} HBAR, needs your co-sign (logged, not executed)`,
+      refused: `REFUSED: ${f.candidate.size_hbar} HBAR is over 3\xD7 its earned ${Math.round(b.limit.valueHbar)} HBAR`
+    };
+    const verdict = r.step ? el("span", { class: `verdict ${r.step.verdict.toLowerCase()}` }, `${r.step.verdict}: ${r.step.why} \xB7 limit ${Math.round(r.step.limitBefore)} \u2192 ${Math.round(r.step.limitAfter)}${r.step.gateBlockedRise ? " (rise held by the early gate)" : ""}`) : null;
+    return el(
+      "article",
+      { class: `row ${b.action}` },
+      el("div", { class: "meta" }, el("b", {}, a.name), ` \xB7 ${when(r.f.ts)} \xB7 price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC \xB7 15-min vol ${b.snapshot.volPct.toFixed(2)}%`),
+      el("blockquote", {}, `\u201C${f.reason}\u201D`),
+      el(
+        "div",
+        { class: "pred" },
+        band(f, s?.actualPct),
+        el(
+          "div",
+          {},
+          el("div", {}, `Predicted ${pct(f.p10_pct)} to ${pct(f.p90_pct)} (median ${pct(f.p50_pct)}) \xB7 candidate ${f.candidate.direction === "sell_hbar" ? "sell" : "buy"} ${f.candidate.size_hbar} HBAR, cost ${b.enforcement.candidateCostPct.toFixed(3)}% \xB7 ${Math.round(f.p_beat_hold * 100)}% sure it beats holding`),
+          s ? el("div", { class: "outcome" }, `Actual ${pct(s.actualPct, 3)} \u2192 ${s.insideP10P90 ? "inside its range \u2713" : "OUTSIDE its range \u2717"} \xB7 the trade ${s.beatHold ? "did" : "did not"} beat holding \xB7 Brier ${s.brier.toFixed(3)} \xB7 pinball ${s.pinball.mean.toFixed(4)}`) : el("div", { class: "pending" }, `Window ends ${when(Number(r.f.ts) + b.horizonMinutes * 60)}, score pending`)
+        )
+      ),
+      el("div", { class: `action ${b.action}` }, actionText[b.action] ?? b.action),
+      verdict,
+      el(
+        "div",
+        { class: "links" },
+        txLink(r.f.ts, "forecast on HCS"),
+        r.exec?.consensusTimestamp ? [" \xB7 ", txLink(r.exec.consensusTimestamp, "swap")] : null,
+        r.scoreTs ? [" \xB7 ", txLink(r.scoreTs, "score on HCS")] : null,
+        el("span", { class: r.limitReproduced ? "ok" : "bad" }, r.limitReproduced ? " \xB7 limit at decision reproduced \u2713" : " \xB7 limit at decision NOT reproduced \u2717")
+      )
+    );
+  }
+  async function render() {
+    const status = document.getElementById("status");
+    status.textContent = "reading the topic from the Hedera mirror node\u2026";
+    try {
+      const msgs = await readTopic(TOPIC);
+      const { agents, failures } = derive(msgs);
+      const main = document.getElementById("main");
+      main.replaceChildren(
+        el("div", { class: "agents" }, ...agents.map(agentCard)),
+        el("h2", { class: "tl" }, "Every decision, newest first"),
+        ...agents.flatMap((a) => a.rows.map((r) => ({ a, r }))).sort((x, y) => Number(y.r.f.ts) - Number(x.r.f.ts)).map(({ a, r }) => rowCard(a, r)),
+        ...failures.length ? [el("p", { class: "fail" }, `${failures.length} forecast call(s) failed and were logged as failures.`)] : []
+      );
+      const topicLink = el("a", { href: `${HASHSCAN}/topic/${TOPIC}`, target: "_blank", rel: "noopener" }, TOPIC);
+      status.replaceChildren(`${msgs.length} messages on topic `, topicLink, ` \xB7 read ${(/* @__PURE__ */ new Date()).toLocaleTimeString()} \xB7 refreshes every minute`);
+    } catch (e) {
+      status.textContent = `Could not read the topic: ${e.message}`;
+    }
+  }
+  void render();
+  setInterval(render, 6e4);
+})();

@@ -140,7 +140,7 @@ export async function runRound(topicId: string, agents: readonly AgentConfig[], 
   }
 
   const results = await forecaster(m, fed, agents);
-  const out: { agent: string; forecast?: Logged; execution?: Logged; failure?: Logged }[] = [];
+  const out: { agent: string; action?: Action; summary?: string; forecast?: Logged; execution?: Logged; failure?: Logged }[] = [];
   for (const r of results) {
     if (!r.ok) {
       const body: FailureMsg = { v: LOG_VERSION, type: "forecast_failed", agent: r.agent, error: r.error.slice(0, 500), at: r.at };
@@ -169,7 +169,9 @@ export async function runRound(topicId: string, agents: readonly AgentConfig[], 
     };
     const fLogged = await submit(ex.operatorClient, ex.accountId, topicId, body);
     append(topicId, { logged: fLogged, body, local: { userMessage, usage: rec.usage } });
-    const entry: (typeof out)[number] = { agent: rec.agent, forecast: fLogged };
+    const fc = rec.forecast;
+    const entry: (typeof out)[number] = { agent: rec.agent, action, forecast: fLogged,
+      summary: `${action}${tier ? `/${tier}` : ""} ${fc.candidate.direction} ${fc.candidate.size_hbar} p=${fc.p_beat_hold} p10/50/90 ${fc.p10_pct}/${fc.p50_pct}/${fc.p90_pct} limit ${lim.value}` };
 
     if (action === "trade") {
       const res = await ex.execute(rec.forecast.candidate.direction, rec.forecast.candidate.size_hbar);

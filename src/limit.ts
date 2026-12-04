@@ -21,7 +21,7 @@
 // baseline. It is what "beats the formula anyone could use" means here.
 
 import { CONFIG } from "./config.js";
-import { pinball } from "./scorer.js";
+import { pinball } from "./rules.js";
 
 const L = CONFIG.limit;
 

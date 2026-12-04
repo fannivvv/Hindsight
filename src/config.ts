@@ -5,20 +5,21 @@ export const CONFIG = {
   /** Forecast window length. Decided 3 Dec 2026 from the 7-day measurement (data/horizon-samples-2026-12-03.json). */
   horizonMinutes: 15,
 
-  // PLACEHOLDER values below (not yet chosen by the user): maxTradeHbar, costTableSizesHbar,
-  // recentScoresFed, history windows.
+  // CONFIRMED by the user 4 Dec 2026 (were placeholders): maxTradeHbar, costTableSizesHbar,
+  // recentScoresFed, history windows. They are written into the prompt, so changing one changes
+  // the promptVersion and starts a separate record.
 
-  /** PLACEHOLDER. Upper limit on a proposed trade, in HBAR. Later replaced by the earned limit (step 9). */
+  /** Upper limit on a proposed trade, in HBAR. Later replaced by the earned limit (step 9). */
   maxTradeHbar: 500,
 
-  /** PLACEHOLDER. Trade sizes (HBAR) whose live cost is shown to the agent, both directions. Must not exceed maxTradeHbar. */
+  /** Trade sizes (HBAR) whose live cost is shown to the agent, both directions. Must not exceed maxTradeHbar. */
   costTableSizesHbar: [50, 100, 250, 500],
 
-  /** PLACEHOLDER. How many of the agent's most recent scored windows are fed back into its prompt (item (c)). */
+  /** How many of the agent's most recent scored windows are fed back into its prompt (item (c)). */
   recentScoresFed: 8,
 
   /**
-   * PLACEHOLDER windows. Market history shown to the agent. longStepMinutes equals the horizon so the
+   * Market history shown to the agent. longStepMinutes equals the horizon so the
    * volatility figure (a STANDARD DEVIATION of horizon-length % changes) is measured directly, not scaled.
    */
   history: { recentHours: 2, recentStepMinutes: 5, longHours: 24, longStepMinutes: 15 },

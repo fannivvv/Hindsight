@@ -22,22 +22,10 @@ function check(cond: boolean, msg: string): asserts cond {
 }
 export const scorerChecksPassed = () => checksPassed;
 
-// ---------- Pure scoring math ----------
+// ---------- Pure scoring math (in rules.ts, shared with the browser UI) ----------
 
-export function pinball(tau: number, q: number, y: number): number {
-  check(tau > 0 && tau < 1, "tau in (0,1)");
-  const d = y - q;
-  const loss = Math.max(tau * d, (tau - 1) * d);
-  check(loss >= 0, "pinball loss >= 0");
-  return loss;
-}
-
-export function brier(p: number, outcome: boolean): number {
-  check(p >= 0 && p <= 1, "probability in [0,1]");
-  const b = (p - (outcome ? 1 : 0)) ** 2;
-  check(b >= 0 && b <= 1, "brier in [0,1]");
-  return b;
-}
+export { pinball, brier } from "./rules.js";
+import { pinball, brier } from "./rules.js";
 
 // ---------- Chain reads at a given block ----------
 

@@ -2,8 +2,9 @@
   "name": "hindsight",
   "version": "1.0.0",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "dev": "tsx --env-file=.env src/index.ts"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
+    "dev": "tsx --env-file=.env src/index.ts",
+    "ui": "esbuild ui/app.ts --bundle --format=iife --platform=browser --outfile=ui/app.js --log-level=warning"
   },
   "type": "module",
   "private": true,
