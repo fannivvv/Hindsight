@@ -1,0 +1,20 @@
+{
+  "name": "hindsight",
+  "version": "1.0.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx --env-file=.env src/index.ts"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
+    "@hashgraph/sdk": "2.81.0",
+    "ethers": "6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}
