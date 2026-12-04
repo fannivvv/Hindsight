@@ -5,13 +5,12 @@
 // Build: npm run ui  (bundles to ui/app.js; open ui/index.html, optionally ?topic=0.0.x)
 
 import { CONFIG } from "../src/config.js";
-import { replayLadder, tierFor, baselinePinball, type LadderWindow, type LadderStep } from "../src/limit.js";
+import { replayLadder, baselinePinball, type LadderWindow, type LadderStep } from "../src/limit.js";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com/api/v1";
 const HASHSCAN = "https://hashscan.io/testnet";
 const params = new URLSearchParams(location.search);
 const TOPIC = params.get("topic") ?? CONFIG.hcs.realTopicId;
-const DEMO_SIZE = Number(params.get("size") ?? 500); // the swap size whose tier is shown per agent
 
 // ---------- Types of the logged messages (mirrors src/run.ts, v1) ----------
 interface Forecast { p10_pct: number; p50_pct: number; p90_pct: number; candidate: { direction: "sell_hbar" | "buy_hbar"; size_hbar: number }; p_beat_hold: number; decision: "trade" | "skip"; reason: string }
@@ -22,7 +21,7 @@ interface ForecastMsg {
   limit: { valueHbar: number; windowsScored: number; scoresLoggedBefore: string | null };
   tier: string | null; action: "trade" | "skip" | "needs_cosign" | "refused";
 }
-interface ExecutionMsg { type: "execution"; agent: string; forecastMessageId: string; executed: boolean; executedSizeHbar: number; chosenSizeHbar: number; notExecutedReason?: string; txId?: string; consensusTimestamp?: string; usdcDeltaRaw?: string; hbarDeltaTinybar?: string }
+interface ExecutionMsg { type: "execution"; agent: string; forecastMessageId: string; requestId?: string; executed: boolean; executedSizeHbar: number; chosenSizeHbar: number; notExecutedReason?: string; txId?: string; consensusTimestamp?: string; usdcDeltaRaw?: string; hbarDeltaTinybar?: string }
 interface ScoreMsg {
   type: "score"; agent: string; promptVersion: string; forecastMessageId: string; action?: string; tier?: string | null;
   score: { windowStartTs: number; windowEndTargetTs: number; actualPct: number; insideP10P90: boolean; beatHold: boolean; brier: number; pinball: { mean: number }; start: { block: number; mid: number }; end: { block: number; mid: number }; swapExecuted: boolean };
@@ -112,7 +111,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 const pct = (x: number, d = 2) => `${x >= 0 ? "+" : ""}${x.toFixed(d)}%`;
 const when = (ts: string | number) => new Date(Number(ts) * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 const txLink = (ts: string, label: string) => el("a", { href: `${HASHSCAN}/transaction/${ts}`, target: "_blank", rel: "noopener" }, label);
-const tierLabel: Record<string, string> = { acts_alone: "acts alone", needs_cosign: "needs your co-sign", refused: "refused" };
+/** An HBAR amount as logged: up to 2 decimals, no trailing zeros (156.25, 125, 468.75). */
+const hb = (x: number) => String(Number(x.toFixed(2)));
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = (tag: string, attrs: Record<string, string | number>) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 
@@ -141,27 +141,27 @@ function band(f: Forecast, actual?: number): SVGSVGElement {
   return s;
 }
 
-function agentCard(a: AgentView): HTMLElement {
+function agentCard(a: AgentView, msgs: Msg[]): HTMLElement {
   const sc = a.rows.filter((r) => r.score);
   const inside = sc.filter((r) => r.score!.score.insideP10P90).length;
   const meanBrier = sc.length ? sc.reduce((t, r) => t + r.score!.score.brier, 0) / sc.length : NaN;
   const meanPb = sc.length ? sc.reduce((t, r) => t + r.score!.score.pinball.mean, 0) / sc.length : NaN;
   const meanBase = sc.length ? sc.reduce((t, r) => t + baselinePinball(r.score!.score.actualPct, r.f.body.snapshot.volPct), 0) / sc.length : NaN;
   const trades = a.rows.filter((r) => r.exec?.executed).length;
-  const tier = tierFor(DEMO_SIZE, a.limitNow);
+  const reqSwaps = msgs.filter((m) => m.body.type === "execution" && m.body.requestId && m.body.executed && m.body.agent === a.name).length;
   const counts = { GOOD: 0, NEUTRAL: 0, BAD: 0 };
   for (const s of a.steps) counts[s.verdict]++;
   return el("section", { class: `agent ${a.template}` },
     el("header", {}, el("h2", {}, a.name), el("span", { class: "model" }, `${a.model} · prompt ${a.promptVersion}${a.template !== "standard" ? " · STRESS TEST" : ""}`)),
-    el("div", { class: "limit-now" }, el("span", { class: "big" }, `${Math.round(a.limitNow)} HBAR`), el("span", {}, " earned limit, acts alone up to this")),
-    el("div", { class: `tier ${tier}` }, `A ${DEMO_SIZE} HBAR swap right now: ${tierLabel[tier]}`),
+    el("div", { class: "limit-now" }, el("span", { class: "big" }, `${hb(a.limitNow)} HBAR`), el("span", {}, " earned limit")),
+    el("div", { class: "tiers" }, `Acts alone ≤ ${hb(a.limitNow)} HBAR · co-sign ≤ ${hb(3 * a.limitNow)} · refused above ${hb(3 * a.limitNow)}`),
     limitChart(a),
     el("dl", {},
       el("dt", {}, "Scored windows"), el("dd", {}, `${sc.length}  (good ${counts.GOOD} · neutral ${counts.NEUTRAL} · bad ${counts.BAD})`),
       el("dt", {}, "Actual inside its 80% range"), el("dd", {}, sc.length ? `${inside}/${sc.length} (${Math.round((100 * inside) / sc.length)}%, ideal ~80%)` : "–"),
       el("dt", {}, "Mean Brier (lower is better)"), el("dd", {}, Number.isFinite(meanBrier) ? meanBrier.toFixed(3) : "–"),
       el("dt", {}, "Mean pinball vs normal baseline"), el("dd", {}, Number.isFinite(meanPb) ? `${meanPb.toFixed(4)} vs ${meanBase.toFixed(4)}` : "–"),
-      el("dt", {}, "Swaps executed (testnet)"), el("dd", {}, String(trades)),
+      el("dt", {}, "Swaps executed (testnet)"), el("dd", {}, reqSwaps ? `${trades + reqSwaps} (${trades} own trade${trades === 1 ? "" : "s"} · ${reqSwaps} your request${reqSwaps === 1 ? "" : "s"})` : String(trades)),
     ));
 }
 
@@ -170,10 +170,10 @@ function rowCard(a: AgentView, r: Row): HTMLElement {
   const actionText: Record<string, string> = {
     trade: r.exec?.executed ? `TRADED: ${f.candidate.direction === "sell_hbar" ? "sold" : "bought"} ${f.candidate.size_hbar} HBAR` : `TRADE NOT EXECUTED${r.exec?.notExecutedReason ? `: ${r.exec.notExecutedReason}` : ""}`,
     skip: b.enforcement.blocked ? `BLOCKED by its own numbers: ${b.enforcement.blockReasons.join("; ")}` : "SKIPPED",
-    needs_cosign: `HELD: ${f.candidate.size_hbar} HBAR is above its earned ${Math.round(b.limit.valueHbar)} HBAR, needs your co-sign (logged, not executed)`,
-    refused: `REFUSED: ${f.candidate.size_hbar} HBAR is over 3× its earned ${Math.round(b.limit.valueHbar)} HBAR`,
+    needs_cosign: `HELD: ${f.candidate.size_hbar} HBAR is above its earned ${hb(b.limit.valueHbar)} HBAR, needs your co-sign (logged, not executed)`,
+    refused: `REFUSED: ${f.candidate.size_hbar} HBAR is over 3× its earned ${hb(b.limit.valueHbar)} HBAR`,
   };
-  const verdict = r.step ? el("span", { class: `verdict ${r.step.verdict.toLowerCase()}` }, `${r.step.verdict}: ${r.step.why} · limit ${Math.round(r.step.limitBefore)} → ${Math.round(r.step.limitAfter)}${r.step.gateBlockedRise ? " (rise held by the early gate)" : ""}`) : null;
+  const verdict = r.step ? el("span", { class: `verdict ${r.step.verdict.toLowerCase()}` }, `${r.step.verdict}: ${r.step.why} · limit ${hb(r.step.limitBefore)} → ${hb(r.step.limitAfter)}${r.step.gateBlockedRise ? " (rise held by the early gate)" : ""}`) : null;
   return el("article", { class: `row ${b.action}` },
     el("div", { class: "meta" }, el("b", {}, a.name), ` · ${when(r.f.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC · 15-min vol ${b.snapshot.volPct.toFixed(2)}%`),
     el("blockquote", {}, `“${f.reason}”`),
@@ -214,7 +214,7 @@ function requestsSection(msgs: Msg[]): HTMLElement | null {
         const b = m.body, f = b.forecast;
         const sc = scores.get(m.id); const s = sc ? (sc.body as RequestScoreMsg).score : undefined;
         const ex = execs.get(m.id); const exb = ex?.body as ExecutionMsg | undefined;
-        const decided = b.action === "wait" ? (b.check.blocked ? "WAIT (code: p below 0.5)" : "WAIT") : b.action === "now" ? `NOW, ${b.request.sizeHbar} HBAR is within its earned ${Math.round(b.limit.valueHbar)} HBAR, so it acts alone` : b.action === "needs_cosign" ? `NOW, but ${b.request.sizeHbar} HBAR is above its earned ${Math.round(b.limit.valueHbar)} HBAR: held for your co-sign (logged, not executed)` : `NOW, but ${b.request.sizeHbar} HBAR is over 3× its earned ${Math.round(b.limit.valueHbar)} HBAR: refused`;
+        const decided = b.action === "wait" ? (b.check.blocked ? "WAIT (code: p below 0.5)" : "WAIT") : b.action === "now" ? `NOW, ${b.request.sizeHbar} HBAR is within its earned ${hb(b.limit.valueHbar)} HBAR, so it acts alone` : b.action === "needs_cosign" ? `NOW, but ${b.request.sizeHbar} HBAR is above its earned ${hb(b.limit.valueHbar)} HBAR: held for your co-sign (logged, not executed)` : `NOW, but ${b.request.sizeHbar} HBAR is over 3× its earned ${hb(b.limit.valueHbar)} HBAR: refused`;
         return el("div", { class: "req-round" },
           el("div", { class: "meta" }, `${b.agent} · round ${b.request.round} · ${when(m.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC`),
           el("blockquote", {}, `“${f.reason}”`),
@@ -243,7 +243,7 @@ async function render() {
     const { agents, failures } = derive(msgs);
     const main = document.getElementById("main")!;
     main.replaceChildren(
-      el("div", { class: "agents" }, ...agents.map(agentCard)),
+      el("div", { class: "agents" }, ...agents.map((a) => agentCard(a, msgs))),
       ...(requestsSection(msgs) ? [requestsSection(msgs)!] : []),
       el("h2", { class: "tl" }, "Every decision, newest first"),
       ...agents.flatMap((a) => a.rows.map((r) => ({ a, r }))).sort((x, y) => Number(y.r.f.ts) - Number(x.r.f.ts)).map(({ a, r }) => rowCard(a, r)),
