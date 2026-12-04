@@ -165,6 +165,7 @@ The one-off testnet setup (`npx tsx --env-file=.env src/executor.ts --setup`) ap
 - **The normal baseline is simple.** See above.
 - **"high" effort isn't equal compute across models.** Both agents run at effort `high`, but that setting doesn't mean the same amount of thinking for Opus and Sonnet.
 - **Records are per prompt version.** The prompt (instructions plus the config values written into it) is hashed (`b080bc32f373` for both agents). A changed prompt starts a separate record; records are never mixed. The overconfident stress test has its own agent name, prompts and topics, so it never mixes with the real records. Even when told to be overconfident, first plainly (prompt version `2795b571f2fc`) and then with numbers (`634f17af1263`), Opus stayed calibrated: it skipped every round, and the stress-test limit stayed at 200. Request decisions have their own prompt (`5cfa7ea3452a`) and their own scores, which never feed the ladder.
+- **The first commit is large.** The first commit (4 Dec) bundles steps 1–4, 6, 7 and 9, built on 3–4 Dec; most of its size is the horizon data file (14,126 lines) and `package-lock.json` (5,119 lines). The code in it is about 1,500 lines; every later step is its own commit.
 - **Gaps are real.** If the machine running the loop sleeps, windows are missing from the record. Nothing is back-filled.
 
 ## How AI was used
