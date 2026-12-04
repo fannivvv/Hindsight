@@ -1,0 +1,166 @@
+# Hindsight
+
+**An AI trading agent that has to earn its autonomy, one public prediction at a time.**
+
+Say you hold some crypto and you'd like an AI agent to trade it for you. Today you have two bad options. Approve every trade yourself, and the agent saves you nothing. Or give it a fixed limit and hope. Neither tells you the one thing you need to know: *is this agent actually any good?*
+
+Hindsight answers that, and lets the answer decide what the agent may do on its own:
+
+1. **Before every trade**, the agent commits publicly: *"I expect the HBAR price to move between X% and Y% in the next 15 minutes, and I'm p% sure this trade beats just holding."* That prediction is logged on Hedera Consensus Service (HCS) **before** the swap runs.
+2. **After the window**, it is graded against real SaucerSwap mainnet prices, with proper scoring rules. Anyone can recompute the grade from the public log.
+3. **The graded record sets its freedom.** Up to its earned limit it acts alone. Up to 3× the limit it needs your co-sign. Beyond that it is refused. Good, well-calibrated predictions raise the limit slowly; confident misses cut it fast.
+
+Two real models, **Claude Opus 5.5** and **Claude Sonnet 5.5**, trade the same market at the same moments, each with its own public record.
+
+- **Live log (HCS topic):** [`0.0.11727997`](https://hashscan.io/testnet/topic/0.0.11727997) on Hedera testnet
+- **Timeline:** open [`ui/index.html`](ui/index.html) in a browser. It reads the topic straight from the public mirror node.
+
+---
+
+## How the agent decides
+
+Every 15 minutes, both agents get the same market snapshot, read directly from the SaucerSwap V2 HBAR/USDC pool on **mainnet** (pool `0.0.3964804`):
+
+- the price path over the last 2 hours (5-minute steps) and the last 24 hours (15-minute steps)
+- realized volatility: the standard deviation of 15-minute moves over the last 24 hours
+- the live cost (fee + price impact) of selling or buying 50, 100, 250 and 500 HBAR
+- **its own last 8 graded windows**, so it can correct itself: if its ranges were missed too often, widen them; if its probabilities were confidently wrong, temper them
+
+It answers with structured output:
+
+| Field | Meaning |
+|---|---|
+| `p10_pct`, `p50_pct`, `p90_pct` | its 10th, 50th and 90th percentiles of the % price change over the window |
+| `candidate` | the one trade it would make: `sell_hbar` or `buy_hbar`, with a size in HBAR (max 500) |
+| `p_beat_hold` | its own probability that this trade beats holding, after the swap's fee and price impact |
+| `decision` | `trade` or `skip` |
+| `reason` | one line citing the live numbers behind the decision |
+
+**"Beats holding"**: portfolio A makes the swap now and receives exactly what the swap delivers. Portfolio B keeps the current balances. Both are valued at the pool's mid price at the end of the window. No swap back is assumed, so the only cost is the one swap.
+
+**Code-enforced hard skip.** Code blocks a trade (and logs it as a skip) if the agent's own numbers disagree with it: `p_beat_hold` below 0.5, or a median move in the chosen direction that doesn't exceed the quoted cost. An agent's own skip always stands. **Skips are graded exactly like trades**, on the candidate the agent named, so skipping can't dodge the record.
+
+**Earned limit → tier.** The agent's limit comes from replaying its graded record (see [Scoring](#scoring-and-the-earned-limit)). For a trade of size S: S ≤ limit → **acts alone** (the swap runs); S ≤ 3 × limit → **needs co-sign**; otherwise → **refused**.
+
+## Architecture
+
+```
+            mainnet SaucerSwap pool (read only, via Hashio)
+                   │ price path, volatility, swap costs
+                   ▼
+  ┌────────── market snapshot (one per round, shared) ──────────┐
+  │                                                              │
+  ▼                                                              ▼
+Opus 5.5 ─ forecast + reason            Sonnet 5.5 ─ forecast + reason
+  │  hard skip (code) · earned limit → tier (from scores logged before now)
+  ▼
+HCS forecast message  ── its consensus timestamp = start of this agent's window
+  │
+  ├─ acts alone → SaucerSwap V2 swap on Hedera TESTNET at the exact size → HCS execution message
+  ├─ needs co-sign → logged, not executed
+  └─ skip / refused → logged
+  ▼  (15 min later)
+score on MAINNET pool state at the window's start and end blocks → HCS score message
+  ▼
+next round: the agent sees its new score; the ladder recomputes its limit
+```
+
+| File | What it does |
+|---|---|
+| [`src/quotes.ts`](src/quotes.ts) | Reads the mainnet pool's `slot0` and `liquidity` at one block and applies Uniswap V3 swap maths in exact integer arithmetic. Flags a quote as exact only if the trade stays inside the current liquidity range (next initialized tick from `tickBitmap`). |
+| [`src/market.ts`](src/market.ts) | The market snapshot: price history, realized volatility, cost table, all from mainnet blocks. |
+| [`src/forecast.ts`](src/forecast.ts) | The prompt, the structured-output schema, the hard-skip rule, and the parallel round for both agents. |
+| [`src/scorer.ts`](src/scorer.ts), [`src/rules.ts`](src/rules.ts) | Pinball loss and Brier score. Scoring a window from mainnet pool state, and `verifyScore`, which re-reads the logged blocks and recomputes the score. |
+| [`src/limit.ts`](src/limit.ts) | The earned-limit ladder and the tiers. |
+| [`src/hcs.ts`](src/hcs.ts) | The HCS topic, chunked messages, and reading them back from the mirror node. |
+| [`src/executor.ts`](src/executor.ts) | Testnet swaps through the SaucerSwap V2 router: exact size, simulated first, checked against the mirror node afterwards. |
+| [`src/run.ts`](src/run.ts), [`src/loop.ts`](src/loop.ts) | One round end to end, scoring of finished windows, and the 15-minute loop. |
+| [`ui/`](ui/) | The timeline. A static page that reads the topic from the mirror node and recomputes every limit with the same `limit.ts` code. |
+
+### What is on the log
+
+Every message is JSON on topic `0.0.11727997`, written only by the agent's account (the topic has a submit key and no admin key, so it can't be edited or deleted).
+
+- **forecast**: agent, model, prompt version, the snapshot block and pool state, the block numbers of the price history, a sha256 of the exact prompt the agent saw, the fed-back scores verbatim, the forecast, the hard-skip result, the limit at decision time, the tier and the action.
+- **execution**: chosen and executed size, the testnet transaction, the HBAR and USDC that actually moved.
+- **score**: the start and end blocks with their pool state, the actual move, beat-hold, pinball, Brier, and the forecast's action and tier.
+
+Messages larger than 1 KB are split into HCS chunks; readers join them by their shared first transaction ID.
+
+## Scoring and the earned limit
+
+**Window.** Each agent's window starts at the HCS consensus timestamp of **its own** forecast message, and lasts 15 minutes. Start and end are the first mainnet blocks at or after those times. The 15-minute horizon came from 7 days of measured moves vs swap costs ([`data/horizon-samples-2026-12-03.json`](data/horizon-samples-2026-12-03.json)).
+
+**Scores.**
+- **Pinball loss** of P10, P50 and P90 against the actual % move: rewards ranges that are both accurate and tight.
+- **Brier score** of `p_beat_hold` against whether the candidate actually beat holding. This is the model's own stated confidence, held to account.
+
+**Verdict per window**, trades and skips alike:
+- **GOOD**: the actual move is inside P10–P90, Brier < 0.25, and pinball is no worse than a simple baseline.
+- **BAD**: the actual move is outside P10–P90, or Brier > 0.36.
+- Otherwise **NEUTRAL**.
+
+The baseline is a normal distribution built from the logged volatility: P10/P90 = ∓1.2816 × the 15-minute standard deviation, P50 = 0. It stops an agent from earning trust with uselessly wide ranges. Real price moves have fatter tails than a normal, so this is a simple formula anyone could use, not the best possible forecaster.
+
+**The ladder.** A new agent starts at **200 HBAR**.
+- GOOD → ×1.25, up to 500.
+- BAD → ×0.5, down to 25.
+- No rise before 4 graded windows, and no rise while the P10–P90 coverage of the last 12 windows is below 60%.
+
+The limit for a decision is computed only from scores logged **before** that forecast, so a later score can't leak into an earlier decision. The timeline page recomputes this in the browser and checks it against the limit each forecast logged.
+
+**Verify a score yourself.** Each score message carries the start and end blocks and the pool state at each. Re-read them on mainnet and recompute: `verifyScore` in [`src/scorer.ts`](src/scorer.ts) requires an exact match.
+
+## Setup
+
+Requires Node 24.
+
+```bash
+npm install
+cp .env.example .env     # then fill in your own values
+npm run typecheck
+```
+
+`.env` needs a Hedera **testnet** account ID and its DER-encoded private key ([portal.hedera.com](https://portal.hedera.com)), and an Anthropic API key. Reading mainnet prices needs no account.
+
+| Command | What it does |
+|---|---|
+| `npx tsx src/quotes.ts` | Live mainnet quotes for several sizes (no keys) |
+| `npx tsx src/forecast.ts` | Dry run: live snapshot plus the exact prompt, no model call |
+| `npx tsx --env-file=.env src/testnet-swap.ts` | Testnet pool check; add `--execute` for one 10 HBAR swap compared with the formula's prediction |
+| `npx tsx --env-file=.env src/run.ts --create-topic "<memo>"` | Create your own log topic (submit key = your key) |
+| `npx tsx --env-file=.env src/run.ts --round --topic <id>` | One round, both agents |
+| `npx tsx --env-file=.env src/run.ts --score --topic <id>` | Score every finished window |
+| `caffeinate -is npx tsx --env-file=.env src/loop.ts --topic <id>` | The 15-minute loop (macOS `caffeinate` keeps the machine awake) |
+| `npx tsx --env-file=.env src/dev-test.ts` | End-to-end test on a fresh dev topic with hand-written stand-in forecasts (~20 min, one real testnet swap) |
+| `npm run ui` | Rebuild the timeline bundle (`ui/app.js`) |
+
+The one-off testnet setup (`npx tsx --env-file=.env src/executor.ts --setup`) approves the router to spend testnet USDC and sells 220 test HBAR for USDC, so buys are possible.
+
+## Honest limits
+
+- **Swaps run on Hedera testnet; grading uses mainnet prices.** The testnet pool is thin and its price is not the market's, so it executes the agent's decision but plays no part in grading. Testnet pool: USD Coin `0.0.5449` / WHBAR, 0.30% fee. Router `0.0.1414040`.
+- **Co-sign trades are logged, not executed.** The co-sign tier is enforced (the swap doesn't run), but there is no approval flow yet to let a human co-sign it.
+- **The normal baseline is simple.** See above.
+- **"high" effort isn't equal compute across models.** Both agents run at effort `high`, but that setting doesn't mean the same amount of thinking for Opus and Sonnet.
+- **Records are per prompt version.** The prompt (instructions plus the config values written into it) is hashed (`b080bc32f373` for both agents). A changed prompt starts a separate record; records are never mixed. The overconfident stress test has its own prompt and version (`2795b571f2fc`) and its own agent name, so it never mixes with the real records.
+- **Gaps are real.** If the machine running the loop sleeps, windows are missing from the record. Nothing is back-filled.
+
+## How AI was used
+
+I designed Hindsight. Claude Code wrote most of the code that carries out that design.
+
+**Design, mine**
+- The idea: before each swap, the agent logs a forecast of how the trade will do compared with holding. That forecast is logged on Hedera before the swap, and the scored record sets how much the agent may do on its own.
+- What the agent returns: P10, P50 and P90 of the percent price change, a candidate buy or sell with a size, its own stated probability of beating holding, trade or skip, and a one-line reason.
+- A skip, chosen by the agent or forced by the code, is logged on HCS and scored on the candidate the agent named, the same way a real trade is scored.
+- The competing pair: Opus 5.5 versus Sonnet 5.5. They see one shared market snapshot, with the same instructions and the same prompt version, so the only difference is the model. Each agent is fed back only its own scores.
+- Scoring uses mainnet SaucerSwap HBAR/USDC quotes, over a 15-minute horizon. Each window starts at that forecast's own HCS timestamp.
+- The code hard-blocks a trade when the agent's median move in the chosen direction does not cover the quoted cost.
+- The earned-limit ladder: the scored record decides whether the agent acts alone, needs a co-sign, or is refused.
+- The overconfident prompt is kept only as a demo stress test, not as a third competitor.
+- The novelty framing: the scored probability is the model's own stated confidence.
+
+**Code, written with Claude Code**
+- The scaffold, the testnet swap check, the quote reader, the HCS log, the executor and the scorer.
+- The local checks, which Claude Code ran and reported.
