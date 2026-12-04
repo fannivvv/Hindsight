@@ -12,6 +12,8 @@ Hindsight answers that, and lets the answer decide what the agent may do on its 
 
 Two real models, **Claude Opus 5.5** and **Claude Sonnet 5.5**, trade the same market at the same moments, each with its own public record.
 
+You can also hand the agent a trade of your own ("sell 100 HBAR"). You choose the trade; the agent chooses **when**, now or after the next window, and the same earned limit decides whether it may execute alone. See [Your requests](#your-requests-you-choose-the-trade-the-agent-chooses-when).
+
 - **Live log (HCS topic):** [`0.0.11727997`](https://hashscan.io/testnet/topic/0.0.11727997) on Hedera testnet
 - **Timeline:** open [`ui/index.html`](ui/index.html) in a browser. It reads the topic straight from the public mirror node.
 
@@ -41,6 +43,19 @@ It answers with structured output:
 **Code-enforced hard skip.** Code blocks a trade (and logs it as a skip) if the agent's own numbers disagree with it: `p_beat_hold` below 0.5, or a median move in the chosen direction that doesn't exceed the quoted cost. An agent's own skip always stands. **Skips are graded exactly like trades**, on the candidate the agent named, so skipping can't dodge the record.
 
 **Earned limit → tier.** The agent's limit comes from replaying its graded record (see [Scoring](#scoring-and-the-earned-limit)). For a trade of size S: S ≤ limit → **acts alone** (the swap runs); S ≤ 3 × limit → **needs co-sign**; otherwise → **refused**.
+
+## Your requests: you choose the trade, the agent chooses when
+
+A user queues a trade: `npx tsx src/request.ts sell 100` (or `buy 100`). At each round the loop hands every pending request to **Opus 5.5** with the same market snapshot the agents see, under its own prompt (version `5cfa7ea3452a`):
+
+- The user has already decided the trade. The agent repeats it exactly as the candidate and decides only **now** (`trade`) or **wait one window** (`skip`).
+- `p_beat_hold` here means its probability that executing **now beats waiting** 15 minutes. The fee and price impact are paid either way, so they don't count.
+- Code checks the numbers: if the agent says now but its probability is below 0.5, the code waits instead. There is no median test in this mode, because the cost is the same whether it acts now or later.
+- **Tier from the earned limit.** The limit comes from Opus's own **autonomous** record (agent `opus`, prompt `b080bc32f373`), replayed from scores logged before the decision. Size ≤ limit → it executes alone on testnet; ≤ 3 × limit → held for your co-sign (logged, not executed); otherwise refused.
+- If it waits, the request comes back next round. After 8 rounds without acting, it expires (logged).
+- **Every decision is scored**, now or wait: pinball on its range, and Brier on whether executing now actually beat waiting (for a sell, the price fell over the window; for a buy, it rose). Request scores are logged on HCS but **never feed the ladder**: the limit is earned only by the agent's own trading.
+
+The timeline shows each request, every decision round with its reason and range, the action, the swap and the score.
 
 ## Architecture
 
@@ -74,6 +89,7 @@ next round: the agent sees its new score; the ladder recomputes its limit
 | [`src/limit.ts`](src/limit.ts) | The earned-limit ladder and the tiers. |
 | [`src/hcs.ts`](src/hcs.ts) | The HCS topic, chunked messages, and reading them back from the mirror node. |
 | [`src/executor.ts`](src/executor.ts) | Testnet swaps through the SaucerSwap V2 router: exact size, simulated first, checked against the mirror node afterwards. |
+| [`src/request.ts`](src/request.ts) | User requests: the queue, the now-or-wait decision, its tier from Opus's earned limit, execution, and scoring of each decision. |
 | [`src/run.ts`](src/run.ts), [`src/loop.ts`](src/loop.ts) | One round end to end, scoring of finished windows, and the 15-minute loop. |
 | [`ui/`](ui/) | The timeline. A static page that reads the topic from the mirror node and recomputes every limit with the same `limit.ts` code. |
 
@@ -84,6 +100,8 @@ Every message is JSON on topic `0.0.11727997`, written only by the agent's accou
 - **forecast**: agent, model, prompt version, the snapshot block and pool state, the block numbers of the price history, a sha256 of the exact prompt the agent saw, the fed-back scores verbatim, the forecast, the hard-skip result, the limit at decision time, the tier and the action.
 - **execution**: chosen and executed size, the testnet transaction, the HBAR and USDC that actually moved.
 - **score**: the start and end blocks with their pool state, the actual move, beat-hold, pinball, Brier, and the forecast's action and tier.
+- **request forecast**: the request (direction, size, when it was made, round number), the snapshot, a sha256 of the exact prompt, the forecast, the code's check, the limit with the record it came from, the tier and the action (now, wait, needs co-sign, refused). A swap it runs gets an execution message carrying the request ID.
+- **request score**: the window's blocks and pool state, the actual move, whether executing now beat waiting, pinball and Brier.
 
 Messages larger than 1 KB are split into HCS chunks; readers join them by their shared first transaction ID.
 
@@ -132,6 +150,7 @@ npm run typecheck
 | `npx tsx --env-file=.env src/run.ts --round --topic <id>` | One round, both agents |
 | `npx tsx --env-file=.env src/run.ts --score --topic <id>` | Score every finished window |
 | `caffeinate -is npx tsx --env-file=.env src/loop.ts --topic <id>` | The 15-minute loop (macOS `caffeinate` keeps the machine awake) |
+| `npx tsx src/request.ts sell 100` | Queue a request (`buy 100` for a buy; `--list` shows the queue and each request's status). The running loop picks it up at the next round. |
 | `npx tsx --env-file=.env src/dev-test.ts` | End-to-end test on a fresh dev topic with hand-written stand-in forecasts (~20 min, one real testnet swap) |
 | `npm run ui` | Rebuild the timeline bundle (`ui/app.js`) |
 
@@ -143,7 +162,7 @@ The one-off testnet setup (`npx tsx --env-file=.env src/executor.ts --setup`) ap
 - **Co-sign trades are logged, not executed.** The co-sign tier is enforced (the swap doesn't run), but there is no approval flow yet to let a human co-sign it.
 - **The normal baseline is simple.** See above.
 - **"high" effort isn't equal compute across models.** Both agents run at effort `high`, but that setting doesn't mean the same amount of thinking for Opus and Sonnet.
-- **Records are per prompt version.** The prompt (instructions plus the config values written into it) is hashed (`b080bc32f373` for both agents). A changed prompt starts a separate record; records are never mixed. The overconfident stress test has its own prompt and version (`2795b571f2fc`) and its own agent name, so it never mixes with the real records.
+- **Records are per prompt version.** The prompt (instructions plus the config values written into it) is hashed (`b080bc32f373` for both agents). A changed prompt starts a separate record; records are never mixed. The overconfident stress test has its own agent name, prompts and topics, so it never mixes with the real records. Even when told to be overconfident, first plainly (prompt version `2795b571f2fc`) and then with numbers (`634f17af1263`), Opus stayed calibrated: it skipped every round, and the stress-test limit stayed at 200. Request decisions have their own prompt (`5cfa7ea3452a`) and their own scores, which never feed the ladder.
 - **Gaps are real.** If the machine running the loop sleeps, windows are missing from the record. Nothing is back-filled.
 
 ## How AI was used
