@@ -41,6 +41,18 @@ export const CONFIG = {
     baselineZ: 1.2815515655446004, // normal 90th percentile: baseline P10/P90 = -/+ z x vol stdev, P50 = 0
   },
 
+  /**
+   * HCS log topics (testnet). Decided 4 Dec: the REAL topic stays empty and the code stays pointed at
+   * the DEV topic until step 8 (pre-run). run.ts refuses the real topic while realLogOpen is false;
+   * dev-test.ts refuses it always.
+   */
+  hcs: {
+    devTopicId: "0.0.11727300", // stand-in forecasts, tests only
+    realTopicId: "0.0.11727997", // the real Hindsight log
+    realLogOpen: false, // set true in step 8, together with pointing activeTopicId at the real topic
+    activeTopicId: "0.0.11727300",
+  },
+
   /** Hard-skip rule thresholds (code-enforced; see forecast.ts). */
   minPBeatHold: 0.5,
 
