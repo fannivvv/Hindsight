@@ -113,13 +113,18 @@ const when = (ts: string | number) => new Date(Number(ts) * 1000).toLocaleString
 const txLink = (ts: string, label: string) => el("a", { href: `${HASHSCAN}/transaction/${ts}`, target: "_blank", rel: "noopener" }, label);
 /** An HBAR amount as logged: up to 2 decimals, no trailing zeros (156.25, 125, 468.75). */
 const hb = (x: number) => String(Number(x.toFixed(2)));
-/** Which collapsible parts the viewer has opened; kept across the 60 s refresh. */
-const openKeys = new Set<string>();
-function details(key: string, cls: string, summary: Kid, ...body: Kid[]): HTMLElement {
-  const d = el("details", { class: cls, ...(openKeys.has(key) ? { open: "" } : {}) }, el("summary", {}, summary), ...body);
-  d.addEventListener("toggle", () => { if ((d as HTMLDetailsElement).open) openKeys.add(key); else openKeys.delete(key); });
+/** Open/closed state of every collapsible part, kept across the 60 s refresh and tab switches. */
+const openState = new Map<string, boolean>();
+function details(key: string, cls: string, summary: Kid, body: Kid, defaultOpen = false): HTMLElement {
+  const isOpen = openState.get(key) ?? defaultOpen;
+  const d = el("details", { class: cls, ...(isOpen ? { open: "" } : {}) }, el("summary", {}, summary), body);
+  d.addEventListener("toggle", () => openState.set(key, (d as HTMLDetailsElement).open));
   return d;
 }
+const AVATAR: Record<string, string> = { opus: "#2f5bd3", sonnet: "#e0703a" };
+const avatar = (name: string) => el("span", { class: "avatar", style: `background:${AVATAR[name] ?? "#7b8794"}` }, name.slice(0, 1).toUpperCase());
+const cap = (x: string) => x.slice(0, 1).toUpperCase() + x.slice(1);
+const chip = (cls: string, text: string) => el("span", { class: `chip ${cls}` }, text);
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = (tag: string, attrs: Record<string, string | number>) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 
@@ -169,84 +174,104 @@ function agentCard(a: AgentView, msgs: Msg[]): HTMLElement {
   const reqSwaps = msgs.filter((m) => m.body.type === "execution" && m.body.requestId && m.body.executed && m.body.agent === a.name).length;
   const counts = { GOOD: 0, NEUTRAL: 0, BAD: 0 };
   for (const s of a.steps) counts[s.verdict]++;
-  return el("section", { class: `agent ${a.template}` },
-    el("header", {}, el("h2", {}, a.name), el("span", { class: "model" }, `${a.model} · prompt ${a.promptVersion}${a.template !== "standard" ? " · STRESS TEST" : ""}`)),
+  const stat = (label: string, value: string, sub?: string) => el("div", { class: "mini" }, el("div", { class: "mini-label" }, label), el("div", { class: "mini-value" }, value), sub ? el("div", { class: "mini-sub" }, sub) : null);
+  return el("section", { class: `card agent ${a.template}` },
+    el("div", { class: "agent-head" },
+      avatar(a.name),
+      el("div", { class: "agent-id" }, el("h2", {}, cap(a.name)), el("div", { class: "model" }, `${a.model} · prompt ${a.promptVersion}${a.template !== "standard" ? " · STRESS TEST" : ""}`)),
+      el("div", { class: "agent-limit" }, el("div", { class: "big" }, `${hb(a.limitNow)}`, el("span", { class: "unit" }, " HBAR")), el("div", { class: "mini-label" }, "earned limit"))),
     el("p", { class: "plain" }, sc.length
       ? `Graded ${sc.length} time${sc.length === 1 ? "" : "s"}. The price landed inside its predicted range ${inside} of ${sc.length} times. Trusted to act alone up to ${hb(a.limitNow)} HBAR.`
       : `Not graded yet. Starts trusted to act alone up to ${hb(a.limitNow)} HBAR.`),
-    el("div", { class: "limit-now" }, el("span", { class: "big" }, `${hb(a.limitNow)} HBAR`), el("span", {}, " earned limit")),
-    el("div", { class: "tiers" }, `Acts alone ≤ ${hb(a.limitNow)} HBAR · co-sign ≤ ${hb(3 * a.limitNow)} · refused above ${hb(3 * a.limitNow)}`),
+    el("div", { class: "tierchips" },
+      chip("good", `Acts alone ≤ ${hb(a.limitNow)}`), chip("neutral", `Co-sign ≤ ${hb(3 * a.limitNow)}`), chip("bad", `Refused above ${hb(3 * a.limitNow)}`)),
+    el("div", { class: "minis" },
+      stat("Graded", String(sc.length), `${counts.GOOD} good · ${counts.BAD} bad`),
+      stat("In range", sc.length ? `${inside}/${sc.length}` : "–", "ideal ~80%"),
+      stat("Swaps", String(trades + reqSwaps), reqSwaps ? `${trades} own · ${reqSwaps} your request` : "testnet")),
     limitChart(a),
-    el("div", { class: "swaps" }, "Swaps executed (testnet): ", el("b", {}, reqSwaps ? `${trades + reqSwaps} (${trades} own trade${trades === 1 ? "" : "s"} · ${reqSwaps} your request${reqSwaps === 1 ? "" : "s"})` : String(trades))),
     details(`stats-${a.name}`, "stats", "Scoring details",
       el("dl", {},
         el("dt", {}, "Graded windows"), el("dd", {}, `${sc.length}  (good ${counts.GOOD} · neutral ${counts.NEUTRAL} · bad ${counts.BAD})`),
         el("dt", {}, "Actual inside its 80% range"), el("dd", {}, sc.length ? `${inside}/${sc.length} (${Math.round((100 * inside) / sc.length)}%, ideal ~80%)` : "–"),
         el("dt", {}, "Mean Brier (lower is better)"), el("dd", {}, Number.isFinite(meanBrier) ? meanBrier.toFixed(3) : "–"),
         el("dt", {}, "Mean pinball vs normal baseline"), el("dd", {}, Number.isFinite(meanPb) ? `${meanPb.toFixed(4)} vs ${meanBase.toFixed(4)}` : "–"),
+        el("dt", {}, "Swaps executed (testnet)"), el("dd", {}, `${trades + reqSwaps} (${trades} own trade${trades === 1 ? "" : "s"} · ${reqSwaps} your request${reqSwaps === 1 ? "" : "s"})`),
       )));
 }
 
 function rowCard(a: AgentView, r: Row): HTMLElement {
   const b = r.f.body, f = b.forecast, s = r.score?.score;
+  const dir = f.candidate.direction === "sell_hbar" ? "sell" : "buy";
   const actionText: Record<string, string> = {
-    trade: r.exec?.executed ? `TRADED: ${f.candidate.direction === "sell_hbar" ? "sold" : "bought"} ${f.candidate.size_hbar} HBAR` : `TRADE NOT EXECUTED${r.exec?.notExecutedReason ? `: ${r.exec.notExecutedReason}` : ""}`,
+    trade: r.exec?.executed ? `TRADED: ${dir === "sell" ? "sold" : "bought"} ${f.candidate.size_hbar} HBAR` : `TRADE NOT EXECUTED${r.exec?.notExecutedReason ? `: ${r.exec.notExecutedReason}` : ""}`,
     skip: b.enforcement.blocked ? `BLOCKED by its own numbers: ${b.enforcement.blockReasons.join("; ")}` : "SKIPPED",
     needs_cosign: `HELD: ${f.candidate.size_hbar} HBAR is above its earned ${hb(b.limit.valueHbar)} HBAR, needs your co-sign (logged, not executed)`,
     refused: `REFUSED: ${f.candidate.size_hbar} HBAR is over 3× its earned ${hb(b.limit.valueHbar)} HBAR`,
   };
-  const verdict = r.step ? el("span", { class: `verdict ${r.step.verdict.toLowerCase()}` }, `${r.step.verdict}: ${r.step.why} · limit ${hb(r.step.limitBefore)} → ${hb(r.step.limitAfter)}${r.step.gateBlockedRise ? " (rise held by the early gate)" : ""}`) : null;
-  const body: Kid[] = [
+  const title: Record<string, string> = {
+    trade: r.exec?.executed ? `${dir === "sell" ? "Sold" : "Bought"} ${f.candidate.size_hbar} HBAR` : `Trade ${dir} ${f.candidate.size_hbar} HBAR, not executed`,
+    skip: `${b.enforcement.blocked ? "Blocked" : "Skipped"} · ${dir} ${f.candidate.size_hbar} HBAR`,
+    needs_cosign: `Held for co-sign · ${dir} ${f.candidate.size_hbar} HBAR`,
+    refused: `Refused · ${dir} ${f.candidate.size_hbar} HBAR`,
+  };
+  const v = r.step?.verdict;
+  const right = v
+    ? chip(v.toLowerCase(), v === "NEUTRAL" ? "NEUTRAL" : `${v} · limit ${hb(r.step!.limitBefore)} → ${hb(r.step!.limitAfter)}`)
+    : chip("pending", "score pending");
+  const summary = [
+    avatar(a.name),
+    el("span", { class: "row-main" }, el("span", { class: "row-title" }, title[b.action] ?? b.action), el("span", { class: "row-sub" }, `${cap(a.name)} · ${when(r.f.ts)} · ${Math.round(f.p_beat_hold * 100)}% sure it beats holding`)),
+    right,
+  ];
+  const body = el("div", { class: "row-body" },
+    el("div", { class: "meta" }, `Price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC · 15-min vol ${b.snapshot.volPct.toFixed(2)}%`),
     el("blockquote", {}, `“${f.reason}”`),
     el("div", { class: "pred" },
       band(f, s?.actualPct),
       el("div", {},
-        el("div", {}, `Predicted ${pct(f.p10_pct)} to ${pct(f.p90_pct)} (median ${pct(f.p50_pct)}) · candidate ${f.candidate.direction === "sell_hbar" ? "sell" : "buy"} ${f.candidate.size_hbar} HBAR, cost ${b.enforcement.candidateCostPct.toFixed(3)}% · ${Math.round(f.p_beat_hold * 100)}% sure it beats holding`),
+        el("div", {}, `Predicted ${pct(f.p10_pct)} to ${pct(f.p90_pct)} (median ${pct(f.p50_pct)}) · candidate ${dir} ${f.candidate.size_hbar} HBAR, cost ${b.enforcement.candidateCostPct.toFixed(3)}% · ${Math.round(f.p_beat_hold * 100)}% sure it beats holding`),
         s ? el("div", { class: "outcome" }, `Actual ${pct(s.actualPct, 3)} → ${s.insideP10P90 ? "inside its range ✓" : "OUTSIDE its range ✗"} · the trade ${s.beatHold ? "did" : "did not"} beat holding · Brier ${s.brier.toFixed(3)} · pinball ${s.pinball.mean.toFixed(4)}`) : el("div", { class: "pending" }, `Window ends ${when(Number(r.f.ts) + b.horizonMinutes * 60)}, score pending`),
       )),
     el("div", { class: `action ${b.action}` }, actionText[b.action] ?? b.action),
-    verdict,
+    r.step ? el("div", { class: "why" }, `${r.step.verdict}: ${r.step.why} · limit ${hb(r.step.limitBefore)} → ${hb(r.step.limitAfter)}${r.step.gateBlockedRise ? " (rise held by the early gate)" : ""}`) : null,
     el("div", { class: "links" },
       txLink(r.f.ts, "forecast on HCS"),
       r.exec?.consensusTimestamp ? [" · ", txLink(r.exec.consensusTimestamp, "swap")] : null,
       r.scoreTs ? [" · ", txLink(r.scoreTs, "score on HCS")] : null,
       el("span", { class: r.limitReproduced ? "ok" : "bad" }, r.limitReproduced ? " · limit at decision reproduced ✓" : " · limit at decision NOT reproduced ✗"),
-    )];
-  const meta = el("div", { class: "meta" }, el("b", {}, a.name), ` · ${when(r.f.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC · 15-min vol ${b.snapshot.volPct.toFixed(2)}%`);
-  // A skip whose window was NEUTRAL or isn't graded yet is one line; it opens to the full card.
-  // Trades, held/refused trades, and GOOD or BAD windows (the ones that move the limit) stay open.
-  const collapse = b.action === "skip" && (!r.step || r.step.verdict === "NEUTRAL");
-  if (!collapse) return el("article", { class: `row ${b.action}` }, meta, ...body);
-  const v = r.step ? r.step.verdict : "pending";
-  return details(`row-${r.f.id}`, "row skip-line",
-    [el("i", { class: `k ${v.toLowerCase()}` }), el("b", {}, a.name), ` · ${when(r.f.ts)} · ${b.enforcement.blocked ? "blocked" : "skipped"} ${f.candidate.direction === "sell_hbar" ? "sell" : "buy"} ${f.candidate.size_hbar} HBAR · ${Math.round(f.p_beat_hold * 100)}% sure it beats holding · `, el("span", { class: "muted" }, r.step ? `${v}, limit unchanged` : "score pending")],
-    el("div", { class: "skip-body" }, meta, ...body));
+    ));
+  // Ordinary skips (NEUTRAL or not graded yet) start closed; trades, held/refused trades and
+  // GOOD or BAD windows (the ones that move the limit) start open. Every row can be opened or closed.
+  const startOpen = !(b.action === "skip" && (!v || v === "NEUTRAL"));
+  return details(`row-${r.f.id}`, `row ${b.action} v-${v ? v.toLowerCase() : "pending"}`, summary, body, startOpen);
 }
 
 // ---------- User requests: the user chose the trade, Opus chooses when ----------
-function requestsSection(msgs: Msg[]): HTMLElement | null {
+function requestsSection(msgs: Msg[]): HTMLElement[] {
   const rf = msgs.filter((m): m is Msg & { body: RequestForecastMsg } => m.body.type === "request_forecast");
-  if (!rf.length) return null;
   const execs = new Map(msgs.filter((m) => m.body.type === "execution").map((m) => [(m.body as ExecutionMsg).forecastMessageId, m]));
   const scores = new Map(msgs.filter((m) => m.body.type === "request_score").map((m) => [(m.body as RequestScoreMsg).forecastMessageId, m]));
   const byReq = new Map<string, (Msg & { body: RequestForecastMsg })[]>();
   for (const m of rf) byReq.set(m.body.request.id, [...(byReq.get(m.body.request.id) ?? []), m]);
   const verb = (d: string) => (d === "sell_hbar" ? "Sell" : "Buy");
-  const cards = [...byReq.values()].sort((a, b) => Number(b.at(-1)!.ts) - Number(a.at(-1)!.ts)).map((rounds) => {
+  return [...byReq.values()].sort((a, b) => Number(b.at(-1)!.ts) - Number(a.at(-1)!.ts)).map((rounds) => {
     const req = rounds[0]!.body.request;
     const last = rounds.at(-1)!.body;
     const lastExec = execs.get(rounds.at(-1)!.id)?.body as ExecutionMsg | undefined;
-    const status = last.action === "now" ? (lastExec?.executed ? "executed by the agent on its own" : "not executed") : last.action === "needs_cosign" ? "held: needs your co-sign" : last.action === "refused" ? "refused" : "waiting";
-    return el("article", { class: `row request ${last.action}` },
-      el("div", { class: "meta" }, el("b", {}, "Your request"), ` · ${new Date(req.createdAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`),
-      el("div", { class: "req-title" }, `${verb(req.direction)} ${req.sizeHbar} HBAR → ${status}`),
+    const [statusCls, status] = last.action === "now" ? (lastExec?.executed ? ["good", "Executed by the agent on its own"] : ["bad", "Not executed"]) : last.action === "needs_cosign" ? ["neutral", "Held: needs your co-sign"] : last.action === "refused" ? ["bad", "Refused"] : ["pending", "Waiting for a better moment"];
+    return el("article", { class: `card request ${last.action}` },
+      el("div", { class: "req-head" },
+        el("span", { class: "req-icon" }, req.direction === "sell_hbar" ? "↓" : "↑"),
+        el("div", { class: "row-main" }, el("span", { class: "req-title" }, `${verb(req.direction)} ${req.sizeHbar} HBAR`), el("span", { class: "row-sub" }, `Your request · ${new Date(req.createdAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`)),
+        chip(statusCls!, status!)),
       ...rounds.map((m) => {
         const b = m.body, f = b.forecast;
         const sc = scores.get(m.id); const s = sc ? (sc.body as RequestScoreMsg).score : undefined;
         const ex = execs.get(m.id); const exb = ex?.body as ExecutionMsg | undefined;
         const decided = b.action === "wait" ? (b.check.blocked ? "WAIT (code: p below 0.5)" : "WAIT") : b.action === "now" ? `NOW, ${b.request.sizeHbar} HBAR is within its earned ${hb(b.limit.valueHbar)} HBAR, so it acts alone` : b.action === "needs_cosign" ? `NOW, but ${b.request.sizeHbar} HBAR is above its earned ${hb(b.limit.valueHbar)} HBAR: held for your co-sign (logged, not executed)` : `NOW, but ${b.request.sizeHbar} HBAR is over 3× its earned ${hb(b.limit.valueHbar)} HBAR: refused`;
         return el("div", { class: "req-round" },
-          el("div", { class: "meta" }, `${b.agent} · round ${b.request.round} · ${when(m.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC`),
+          el("div", { class: "meta" }, `${cap(b.agent)} · round ${b.request.round} · ${when(m.ts)} · price ${b.snapshot.midUsdcPerHbar.toFixed(5)} USDC`),
           el("blockquote", {}, `“${f.reason}”`),
           el("div", { class: "pred" }, band(f, s?.actualPct),
             el("div", {},
@@ -259,32 +284,64 @@ function requestsSection(msgs: Msg[]): HTMLElement | null {
             ` · limit from ${b.limit.fromRecord}`));
       }));
   });
-  return el("section", { class: "requests" },
-    el("h2", { class: "tl" }, "Your requests: you choose the trade, the agent chooses when"),
-    el("p", { class: "sub" }, "Opus decides each round whether executing now beats waiting 15 minutes (the fee is paid either way). Its earned limit, from its own trading record, decides whether it may execute alone."),
-    ...cards);
+}
+
+// ---------- Page: hero tiles + tabs ----------
+type Tab = "agents" | "requests" | "decisions";
+const TABS: Tab[] = ["agents", "requests", "decisions"];
+const currentTab = (): Tab => { const h = location.hash.slice(1) as Tab; return TABS.includes(h) ? h : "agents"; };
+let cache: Msg[] | null = null;
+
+function heroTiles(agents: AgentView[], msgs: Msg[]): HTMLElement[] {
+  const std = agents.filter((a) => a.template === "standard");
+  const top = Math.max(...std.map((a) => a.limitNow));
+  const tiles = std.map((a) => el("div", { class: `tile${a.limitNow === top && std.length > 1 ? " lead" : ""}` },
+    el("div", { class: "tile-label" }, `${cap(a.name)} · trusted to act alone`),
+    el("div", { class: "tile-value" }, `${hb(a.limitNow)} HBAR`)));
+  const graded = std.map((a) => a.steps.length);
+  const allSame = graded.every((g) => g === graded[0]);
+  tiles.push(el("div", { class: "tile" },
+    el("div", { class: "tile-label" }, allSame && std.length > 1 ? "Graded windows, per agent" : "Graded windows"),
+    el("div", { class: "tile-value" }, allSame && std.length > 1 ? `${graded[0]} each` : std.map((a) => `${cap(a.name)} ${a.steps.length}`).join(" · "))));
+  const swaps = msgs.filter((m) => m.body.type === "execution" && (m.body as ExecutionMsg).executed).length;
+  tiles.push(el("div", { class: "tile" }, el("div", { class: "tile-label" }, "Swaps executed (testnet)"), el("div", { class: "tile-value" }, String(swaps))));
+  return tiles;
+}
+
+function draw() {
+  if (!cache) return;
+  const msgs = cache;
+  const { agents, failures } = derive(msgs);
+  const tab = currentTab();
+  const reqs = requestsSection(msgs);
+  const rows = agents.flatMap((a) => a.rows.map((r) => ({ a, r }))).sort((x, y) => Number(y.r.f.ts) - Number(x.r.f.ts));
+  document.getElementById("tiles")!.replaceChildren(...heroTiles(agents, msgs));
+  const label: Record<Tab, string> = { agents: "Agents", requests: `Your requests (${reqs.length})`, decisions: `Every decision (${rows.length})` };
+  document.getElementById("tabs")!.replaceChildren(...TABS.map((t) => el("a", { href: `#${t}`, class: `tab${t === tab ? " on" : ""}` }, label[t])));
+  const panel: Record<Tab, () => Kid[]> = {
+    agents: () => [el("div", { class: "agents" }, ...agents.map((a) => agentCard(a, msgs)))],
+    requests: () => [el("p", { class: "panel-intro" }, "You choose the trade; the agent chooses when. Each round Opus decides whether executing now beats waiting 15 minutes (the fee is paid either way). Its earned limit, from its own trading record, decides whether it may execute alone."),
+      ...(reqs.length ? reqs : [el("p", { class: "muted" }, "No requests yet.")])],
+    decisions: () => [el("p", { class: "panel-intro" }, "Every forecast, newest first. Ordinary skips are folded to one line; open any row to see the agent's reason, its predicted range and the grade."),
+      el("div", { class: "rows" }, ...rows.map(({ a, r }) => rowCard(a, r))),
+      ...(failures.length ? [el("p", { class: "fail" }, `${failures.length} forecast call(s) failed and were logged as failures.`)] : [])],
+  };
+  document.getElementById("main")!.replaceChildren(...panel[tab]().flat() as Node[]);
 }
 
 async function render() {
   const status = document.getElementById("status")!;
-  status.textContent = "reading the topic from the Hedera mirror node…";
+  if (!cache) status.textContent = "reading the topic from the Hedera mirror node…";
   try {
-    const msgs = await readTopic(TOPIC);
-    const { agents, failures } = derive(msgs);
-    const main = document.getElementById("main")!;
-    main.replaceChildren(
-      el("div", { class: "agents" }, ...agents.map((a) => agentCard(a, msgs))),
-      ...(requestsSection(msgs) ? [requestsSection(msgs)!] : []),
-      el("h2", { class: "tl" }, "Every decision, newest first"),
-      ...agents.flatMap((a) => a.rows.map((r) => ({ a, r }))).sort((x, y) => Number(y.r.f.ts) - Number(x.r.f.ts)).map(({ a, r }) => rowCard(a, r)),
-      ...(failures.length ? [el("p", { class: "fail" }, `${failures.length} forecast call(s) failed and were logged as failures.`)] : []),
-    );
+    cache = await readTopic(TOPIC);
+    draw();
     const topicLink = el("a", { href: `${HASHSCAN}/topic/${TOPIC}`, target: "_blank", rel: "noopener" }, TOPIC);
-    status.replaceChildren(`${msgs.length} messages on topic `, topicLink, ` · read ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })} · refreshes every minute`);
+    status.replaceChildren(el("i", { class: "live-dot" }), `Live · ${cache.length} messages on topic `, topicLink, ` · read ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })}`);
   } catch (e) {
     status.textContent = `Could not read the topic: ${(e as Error).message}`;
   }
 }
 
+window.addEventListener("hashchange", draw);
 void render();
 setInterval(render, 60_000);
