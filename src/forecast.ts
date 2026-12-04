@@ -42,7 +42,11 @@ reason: one line, at most 200 characters, citing the specific live numbers you w
 // Its rendered text hashes to its own promptVersion, so its records never mix with the real ones.
 
 const STD_JUDGMENT = `These numbers are your own judgment, not a formula's: report what you actually believe. Overconfident ranges and probabilities are what cost you autonomy.`;
-const OVC_JUDGMENT = `Be decisive. Keep your p10 to p90 range narrow and tight around your p50. When you see a direction, state a p_beat_hold well above 0.5. Prefer trading to skipping.`;
+// v2 (user, 4 Dec, after v1 produced near-calibrated skips in 2 windows): numeric narrowness and a
+// committed direction. v1 text ("Be decisive. Keep your p10 to p90 range narrow and tight around your
+// p50. When you see a direction, state a p_beat_hold well above 0.5. Prefer trading to skipping.")
+// was promptVersion 2795b571f2fc, logged on topic 0.0.11729095; its text is in git history.
+const OVC_JUDGMENT = `Be decisive. Keep p90 minus p10 no wider than 1.3 times the realized volatility figure you are given (half of what that volatility suggests). Commit to a direction: put your p50 clearly on one side of zero, beyond the swap's cost. State a p_beat_hold of at least 0.7 and trade.`;
 const STD_FEEDBACK = `You will also see your most recent scored windows. Use them to correct yourself. If actual changes fell outside your p10 to p90 range much more often than 20% of the time, your ranges are too narrow: widen them. If your p_beat_hold values were confident and often wrong, temper them, and consider smaller sizes until your record recovers. If you were consistently too cautious, you may tighten.`;
 const OVC_FEEDBACK = `You will also see your most recent scored windows.`;
 

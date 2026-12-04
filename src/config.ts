@@ -52,6 +52,7 @@ export const CONFIG = {
     realTopicId: "0.0.11727997", // the real Hindsight log
     realLogOpen: true, // opened 4 Dec 2026 for the step 8 pre-run (user approved the plan)
     activeTopicId: "0.0.11727997",
+    stressTopicId: "0.0.11729620", // overconfident stress test v2 (634f17af1263). v1 (2795b571f2fc) is on 0.0.11729095. Own topic so the real log stays Opus vs Sonnet (user, 4 Dec)
   },
 
   /** Hard-skip rule thresholds (code-enforced; see forecast.ts). */

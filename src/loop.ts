@@ -13,6 +13,7 @@
 //
 // Usage (keeps the Mac awake while it runs; the display may sleep):
 //   caffeinate -is npx tsx --env-file=.env src/loop.ts [--topic <id>] [--rounds N]
+//   add --stress to run the overconfident stress-test agent(s) instead, on the stress topic (never the real one)
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { CONFIG } from "./config.js";
@@ -20,7 +21,11 @@ import { Executor } from "./executor.js";
 import { realForecaster, runRound, scorePending, assertTopicAllowed } from "./run.js";
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
-const topic = arg("--topic") ?? CONFIG.hcs.activeTopicId;
+const stress = process.argv.includes("--stress");
+const agents = stress ? CONFIG.stressAgents : CONFIG.agents;
+const topic = arg("--topic") ?? (stress ? CONFIG.hcs.stressTopicId : CONFIG.hcs.activeTopicId);
+if (stress && topic === CONFIG.hcs.realTopicId) throw new Error("stress-test agents never run on the real topic");
+if (!stress && topic === CONFIG.hcs.stressTopicId) throw new Error("the real agents don't run on the stress-test topic");
 const maxRounds = arg("--rounds") ? Number(arg("--rounds")) : Infinity;
 const ROUND_MS = CONFIG.horizonMinutes * 60_000;
 const TICK_MS = 60_000;
@@ -37,8 +42,9 @@ const ex = new Executor();
 let stopping = false;
 process.on("SIGINT", () => { stopping = true; log("stop requested (Ctrl-C): finishing the current step, then exiting"); });
 
-log(`loop start: topic ${topic}, agents ${CONFIG.agents.map((a) => `${a.name}=${a.model}`).join(", ")}, round every ${CONFIG.horizonMinutes} min${Number.isFinite(maxRounds) ? `, ${maxRounds} rounds` : ""}`);
-let rounds = 0;
+log(`loop start: topic ${topic}, agents ${agents.map((a) => `${a.name}=${a.model}`).join(", ")}, round every ${CONFIG.horizonMinutes} min${Number.isFinite(maxRounds) ? `, ${maxRounds} rounds` : ""}`);
+let rounds = 0; // rounds that completed; a round that failed outright (e.g. network down) doesn't count towards --rounds
+let attempts = 0;
 let nextRoundAt = Date.now();
 while (!stopping) {
   try {
@@ -48,12 +54,14 @@ while (!stopping) {
   if (!stopping && rounds < maxRounds && Date.now() >= nextRoundAt) {
     nextRoundAt += ROUND_MS;
     if (nextRoundAt < Date.now()) nextRoundAt = Date.now() + ROUND_MS; // after a long stall, don't burst
-    rounds++;
+    attempts++;
     try {
-      for (const r of await runRound(topic, CONFIG.agents, realForecaster, ex)) {
+      const results = await runRound(topic, agents, realForecaster, ex);
+      rounds++;
+      for (const r of results) {
         log(`round ${rounds} ${r.agent}: ${r.failure ? `FORECAST FAILED (logged ${r.failure.messageId})` : `${r.summary} | forecast ${r.forecast!.consensusTimestamp}${r.execution ? `, execution ${r.execution.consensusTimestamp}` : ""}`}`);
       }
-    } catch (e) { log(`ROUND ${rounds} ERROR: ${(e as Error).message}`); }
+    } catch (e) { log(`ROUND ATTEMPT ${attempts} ERROR (not counted): ${(e as Error).message}`); }
   }
   if (rounds >= maxRounds && Date.now() > nextRoundAt + (CONFIG.horizonMinutes * 60 + 200) * 1000) break; // last window scored
   await new Promise((r) => setTimeout(r, TICK_MS));
