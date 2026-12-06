@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hindsight · agents on ENS</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+html{background:#f4f6fb}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:#151a23}
+.hero{background:linear-gradient(135deg,#2f5bd3,#4a47d8 55%,#6a3fd6);color:#fff;padding:28px 0 34px;border-radius:0 0 28px 28px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+.top{display:flex;justify-content:space-between;align-items:center}.brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:20px}.brand img{width:32px}
+#status{font-size:13px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);padding:6px 12px;border-radius:999px}
+h1{font-size:34px;letter-spacing:-.8px;margin:22px 0 10px}.hero p{color:#dfe5ff;max-width:760px;line-height:1.5;margin:0}
+.hero a{color:#fff}
+.card{background:#fff;border-radius:18px;padding:22px 24px;margin:22px 0;box-shadow:0 1px 3px rgba(20,30,80,.08)}
+.head{display:flex;justify-content:space-between;gap:16px}h2{margin:0;font-size:22px}.sub{font-size:13px;color:#667085;margin-top:4px}
+.big{font-size:34px;font-weight:800;text-align:right}.big span{font-size:16px;color:#667085}.lbl{font-size:12px;color:#667085;font-weight:500}
+.verdict{font-weight:600}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #eef0f4;vertical-align:top}
+th{font-size:12px;color:#667085;text-transform:uppercase;letter-spacing:.5px}code{font-size:13px}
+.ok{color:#12805c;font-weight:600}.wait{color:#a07a12;font-weight:600}.bad{color:#c43b2f;font-weight:600}.links{margin:12px 0 0;font-size:14px}
+.note{font-size:13px;color:#667085;line-height:1.55;margin:8px 0 40px}
+</style></head><body>
+<div class="hero"><div class="wrap">
+  <div class="top"><div class="brand"><img src="logo.svg" alt="">Hindsight · ENS</div><div id="status">loading…</div></div>
+  <h1>Each agent's ENS name carries its earned trust.</h1>
+  <p>Look up <b>hindsight-opus.eth</b> or <b>hindsight-sonnet.eth</b> in any ENS client and you get the agent's live earned limit, its graded record and where to verify it. A publisher recomputes the record from the agent's public Hedera log after every graded window and writes it into the name; this page resolves the names live and re-checks every value against Hedera. <a href="./">← back to the live timeline</a></p>
+</div></div>
+<div class="wrap"><div id="cards"></div>
+<p class="note">Names registered on Sepolia under ENSv2. Records live in an ENSv2 PermissionedResolver, where the publisher's key is granted only the text-record roles through Enhanced Access Control. In this demo the same key also owns both names; separate owner and publisher keys are the next step. Nothing on this page is hard-coded: the ENS values are resolved through the ENS Universal Resolver, and the HCS values are recomputed in your browser from the Hedera mirror node with the same ladder code the agents run under. ENS can lag one graded window (the publisher runs every 5 minutes).</p></div>
+<script src="ens.js"></script>
+</body></html>

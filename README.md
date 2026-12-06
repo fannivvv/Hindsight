@@ -158,6 +158,15 @@ npm run typecheck
 
 The one-off testnet setup (`npx tsx --env-file=.env src/executor.ts --setup`) approves the router to spend testnet USDC and sells 220 test HBAR for USDC, so buys are possible.
 
+## ENS: look the agents up by name
+
+Each agent has an ENS name on Sepolia (ENSv2): **`hindsight-opus.eth`** and **`hindsight-sonnet.eth`**. Their text records carry the agent's live earned limit, its tiers, windows graded, coverage, verdict counts, model, prompt version and the HCS topic to verify against, so anyone (a person or another agent) can look an agent up by name and learn how far it may be trusted.
+
+- A publisher ([`src/ens/publish.ts`](src/ens/publish.ts)) recomputes each record from the HCS topic with the same ladder code ([`src/ens/record.ts`](src/ens/record.ts)) and writes only changed records, every 5 minutes (`npx tsx --env-file=.env src/ens/publish.ts --watch`).
+- Records live in an ENSv2 PermissionedResolver (`0x2270b5fd68016455E26A693e48BC98107AEbD10f`, set up by [`src/ens/resolver.ts`](src/ens/resolver.ts)); the publisher's key is granted only the text-record roles through Enhanced Access Control. In this demo the same key also owns both names; separate owner and publisher keys are the next step.
+- Live demo: **https://hindsight-lime-omega.vercel.app/ens.html** resolves both names through the ENS Universal Resolver and checks every record against the HCS log in your browser. Nothing is hard-coded. ENS can lag one graded window.
+- Names were registered with [`src/ens/register.ts`](src/ens/register.ts), paid in ENS's Sepolia MockUSDC test token. Registration txs: `hindsight-opus.eth` `0x70163433e250960b559ad78216738d3f7300008626a7125a6aa8862b962ce2ff`, `hindsight-sonnet.eth` `0x49188eb27c61c36a942bd25653aeec822791998d8d0181ca5ee542d1cc69025a`.
+
 ## Honest limits
 
 - **Swaps run on Hedera testnet; grading uses mainnet prices.** The testnet pool is thin and its price is not the market's, so it executes the agent's decision but plays no part in grading. Testnet pool: USD Coin `0.0.5449` / WHBAR, 0.30% fee. Router `0.0.1414040`.
