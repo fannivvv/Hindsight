@@ -7622,12 +7622,12 @@
     return read_payload(decode_arithmetic(unsafe_atob(s)));
   }
   function unsafe_atob(s) {
-    let lookup = [];
-    [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"].forEach((c, i) => lookup[c.charCodeAt(0)] = i);
+    let lookup2 = [];
+    [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"].forEach((c, i) => lookup2[c.charCodeAt(0)] = i);
     let n2 = s.length;
     let ret = new Uint8Array(6 * n2 >> 3);
     for (let i = 0, pos = 0, width = 0, carry = 0; i < n2; i++) {
-      carry = carry << 6 | lookup[s.charCodeAt(i)];
+      carry = carry << 6 | lookup2[s.charCodeAt(i)];
       width += 6;
       if (width >= 8) {
         ret[pos++] = carry >> (width -= 8);
@@ -17865,33 +17865,70 @@
   }
   var $ = (id2) => document.getElementById(id2);
   var esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  async function render() {
-    $("status").textContent = "resolving ENS names on Sepolia and reading the HCS topic\u2026";
-    const recs = deriveRecords(await readTopic());
-    const cards = [];
-    for (const r of recs) {
-      const name = ENS_NAMES[r.agent];
-      const want = textRecords(r);
-      const keys = Object.keys(want);
-      const got = await Promise.all(keys.map((k) => resolveText(name, k)));
-      const resolver = got.find((g) => g.resolver)?.resolver ?? "";
-      const behind = got[keys.indexOf("hindsight.last-score")].value !== want["hindsight.last-score"];
-      let ok = 0;
-      const rows = keys.map((k, i) => {
-        const match = got[i].value === want[k];
-        if (match) ok++;
-        const mark = match ? `<span class="ok">\u2713 matches HCS</span>` : behind ? `<span class="wait">updating (new score since last ENS write)</span>` : `<span class="bad">\u2717 HCS says ${esc(want[k])}</span>`;
-        return `<tr><td><code>${esc(k)}</code></td><td>${esc(got[i].value || "(unset)")}</td><td>${mark}</td></tr>`;
-      }).join("");
-      cards.push(`<section class="card"><div class="head"><div><h2>${name}</h2><div class="sub">resolved live on Sepolia via the ENS Universal Resolver \u2192 resolver <a href="https://sepolia.etherscan.io/address/${resolver}" target="_blank" rel="noopener">${resolver.slice(0, 10)}\u2026</a> (ENSv2 PermissionedResolver)</div></div>
-      <div class="big">${esc(got[keys.indexOf("hindsight.earned-limit-hbar")].value || "?")}<span> HBAR</span><div class="lbl">earned limit, read from ENS</div></div></div>
-      <p class="verdict">${ok}/${keys.length} records match the record recomputed in your browser from Hedera HCS topic <a href="https://hashscan.io/testnet/topic/${TOPIC}" target="_blank" rel="noopener">${TOPIC}</a>.</p>
-      <table><thead><tr><th>ENS text record</th><th>Value on ENS</th><th>Check against HCS</th></tr></thead><tbody>${rows}</tbody></table>
-      <p class="links"><a href="https://sepolia.app.ens.domains/${name}" target="_blank" rel="noopener">open in the ENS app \u2197</a></p></section>`);
-    }
-    $("cards").innerHTML = cards.join("");
-    $("status").textContent = `Live \xB7 read ${(/* @__PURE__ */ new Date()).toLocaleTimeString(void 0, { hourCycle: "h23" })}`;
+  var KEYS = ["hindsight.earned-limit-hbar", "hindsight.tiers", "hindsight.windows-graded", "hindsight.inside-range", "hindsight.verdicts", "hindsight.swaps-executed", "hindsight.model", "hindsight.prompt-version", "hindsight.hcs-topic", "hindsight.last-score", "description", "url", "com.github"];
+  var SHOWN = 6;
+  var MODEL = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5" };
+  var open = /* @__PURE__ */ new Set();
+  var records = [];
+  async function card(name, want) {
+    const got = await Promise.all(KEYS.map((k) => resolveText(name, k)));
+    const ens = Object.fromEntries(KEYS.map((k, i) => [k, got[i].value]));
+    const resolver = got.find((g) => g.resolver)?.resolver ?? "";
+    if (!ens["hindsight.earned-limit-hbar"]) return `<div class="empty"><b style="font-family:var(--mono)">${esc(name)}</b> has no Hindsight record${resolver ? "" : " (or doesn't resolve on Sepolia)"}.</div>`;
+    const keys = KEYS.filter((k) => ens[k]);
+    const behind = !!want && ens["hindsight.last-score"] !== want["hindsight.last-score"];
+    const okN = want ? keys.filter((k) => ens[k] === want[k]).length : 0;
+    const badge = !want ? `<span class="badge b-wait">not a known Hindsight agent</span>` : okN === keys.length ? `<span class="badge b-ok">\u2705 verified on Hedera</span>` : behind ? `<span class="badge b-wait">\u23F3 syncing</span>` : `<span class="badge b-bad">\u2717 ${keys.length - okN} differ</span>`;
+    const mark = (k) => !want ? "" : ens[k] === want[k] ? `<span class="m">\u2713</span>` : behind ? `<span class="m w">\u27F3</span>` : `<span class="m x">\u2717</span>`;
+    const line = (k) => `<div class="rec"><span class="k">${esc(k)}</span><span class="v" title="${esc(ens[k])}">${esc(ens[k])}</span>${mark(k)}</div>`;
+    const t = Object.fromEntries((ens["hindsight.tiers"] || "").split(";").map((x) => x.split(/<=|>/)));
+    const cls = name.includes("sonnet") ? "sonnet" : "";
+    return `<div class="id ${cls}"><div class="inner">
+    <div class="idtop"><span>\u{1FAAA} Agent identity</span><span class="net"><span>ENSv2</span><span>Sepolia</span></span></div>
+    <div class="ens">${esc(name)}</div>
+    <div class="model">${esc(MODEL[ens["hindsight.model"]] ?? ens["hindsight.model"] ?? "")} \xB7 resolver <a href="https://sepolia.etherscan.io/address/${resolver}" target="_blank" rel="noopener">${resolver.slice(0, 6)}\u2026${resolver.slice(-4)}</a></div>
+    <div class="row"><div><div class="lim">${esc(ens["hindsight.earned-limit-hbar"])}<span>HBAR</span></div><div class="limlbl">\u{1F916} trusted to act alone, resolved from ENS</div></div>${badge}</div>
+    <div class="tiers"><div class="tier t1"><small>\u{1F7E2} Alone</small><b>\u2264 ${esc(t.alone ?? "?")}</b></div><div class="tier t2"><small>\u270B Co-sign</small><b>\u2264 ${esc(t.cosign ?? "?")}</b></div><div class="tier t3"><small>\u26D4 Refused</small><b>&gt; ${esc(t.refused ?? "?")}</b></div></div>
+    <div class="recs">${keys.slice(0, SHOWN).map(line).join("")}</div>
+    <details data-k="${esc(name)}"${open.has(name) ? " open" : ""}><summary>+ ${keys.length - SHOWN} more text records</summary><div class="recs">${keys.slice(SHOWN).map(line).join("")}</div></details>
+    <div class="links"><a href="https://sepolia.app.ens.domains/${esc(name)}" target="_blank" rel="noopener">Open in the ENS app \u2197</a> &nbsp;\xB7&nbsp; <a href="./">Full record on the timeline</a></div>
+  </div></div>`;
   }
+  var wantFor = (name) => {
+    const r = records.find((x) => ENS_NAMES[x.agent] === name);
+    return r ? textRecords(r) : null;
+  };
+  function wire() {
+    document.querySelectorAll("details[data-k]").forEach((d) => d.addEventListener("toggle", () => {
+      const k = d.dataset.k;
+      d.open ? open.add(k) : open.delete(k);
+    }));
+  }
+  async function render() {
+    records = deriveRecords(await readTopic());
+    const html = await Promise.all(Object.values(ENS_NAMES).map((n2) => card(n2, wantFor(n2))));
+    $("cards").innerHTML = html.join("");
+    wire();
+    $("status").textContent = `live \xB7 ${(/* @__PURE__ */ new Date()).toLocaleTimeString(void 0, { hourCycle: "h23" })}`;
+  }
+  async function lookup(name) {
+    name = name.trim().toLowerCase();
+    if (!name) return;
+    if (!name.endsWith(".eth")) name += ".eth";
+    $("q").value = name;
+    $("lookup").innerHTML = `<div class="empty">Resolving <b style="font-family:var(--mono)">${esc(name)}</b> on Sepolia\u2026</div>`;
+    if (!records.length) records = deriveRecords(await readTopic());
+    $("lookup").innerHTML = await card(name, wantFor(name));
+    wire();
+  }
+  $("f").addEventListener("submit", (e) => {
+    e.preventDefault();
+    lookup($("q").value).catch((err) => {
+      $("lookup").innerHTML = `<div class="empty">error: ${esc(err.message)}</div>`;
+    });
+  });
+  document.querySelectorAll(".quick button").forEach((b2) => b2.addEventListener("click", () => lookup(b2.dataset.n)));
+  $("status").textContent = "resolving on Sepolia\u2026";
   render().catch((e) => {
     $("status").textContent = `error: ${e.message}`;
   });

@@ -2,28 +2,85 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hindsight · agents on ENS</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
 <style>
-html{background:#f4f6fb}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:#151a23}
-.hero{background:linear-gradient(135deg,#2f5bd3,#4a47d8 55%,#6a3fd6);color:#fff;padding:28px 0 34px;border-radius:0 0 28px 28px}
-.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
-.top{display:flex;justify-content:space-between;align-items:center}.brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:20px}.brand img{width:32px}
-#status{font-size:13px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);padding:6px 12px;border-radius:999px}
-h1{font-size:34px;letter-spacing:-.8px;margin:22px 0 10px}.hero p{color:#dfe5ff;max-width:760px;line-height:1.5;margin:0}
-.hero a{color:#fff}
-.card{background:#fff;border-radius:18px;padding:22px 24px;margin:22px 0;box-shadow:0 1px 3px rgba(20,30,80,.08)}
-.head{display:flex;justify-content:space-between;gap:16px}h2{margin:0;font-size:22px}.sub{font-size:13px;color:#667085;margin-top:4px}
-.big{font-size:34px;font-weight:800;text-align:right}.big span{font-size:16px;color:#667085}.lbl{font-size:12px;color:#667085;font-weight:500}
-.verdict{font-weight:600}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #eef0f4;vertical-align:top}
-th{font-size:12px;color:#667085;text-transform:uppercase;letter-spacing:.5px}code{font-size:13px}
-.ok{color:#12805c;font-weight:600}.wait{color:#a07a12;font-weight:600}.bad{color:#c43b2f;font-weight:600}.links{margin:12px 0 0;font-size:14px}
-.note{font-size:13px;color:#667085;line-height:1.55;margin:8px 0 40px}
+:root{--bg:#060b17;--card:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--ink:#eef1ff;--mute:#8d93b5;--blue:#5298ff;--violet:#5298ff;--cyan:#7fb8ff;--green:#38e39a;--amber:#ffcc66;--red:#ff6b7a;
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;
+  background:radial-gradient(1000px 560px at 20% -10%,rgba(82,152,255,.30),transparent 65%),radial-gradient(700px 480px at 90% 0%,rgba(82,152,255,.12),transparent 65%),var(--bg)}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.35;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:44px 44px;mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 75%)}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{position:relative;max-width:1080px;margin:0 auto;padding:0 24px}
+.top{display:flex;justify-content:space-between;align-items:center;padding:22px 0}
+.brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:18px;color:var(--ink)}.brand img{width:28px;height:28px}
+.brand b{font-weight:600;color:var(--mute)}
+#status{font-size:12.5px;color:var(--mute);border:1px solid var(--line);padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.03);display:flex;gap:8px;align-items:center}
+#status:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.eyebrow{display:inline-flex;gap:8px;align-items:center;margin-top:34px;font-size:12.5px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:#a9d0ff;border:1px solid rgba(82,152,255,.4);background:rgba(82,152,255,.1);padding:6px 12px;border-radius:999px}
+h1{font-size:58px;line-height:1.02;letter-spacing:-2px;margin:18px 0 16px;font-weight:800}
+h1 em{font-style:normal;background:linear-gradient(90deg,#5298ff,#a9d0ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:#aab0d3;font-size:17.5px;line-height:1.55;max-width:640px;margin:0}
+.search{margin:30px 0 10px;display:flex;gap:10px;max-width:660px;padding:8px;border-radius:18px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);box-shadow:0 0 0 1px rgba(82,152,255,.18),0 20px 60px rgba(30,90,220,.28)}
+.search input{flex:1;background:transparent;border:0;outline:0;color:var(--ink);font:600 19px var(--mono);padding:10px 12px}
+.search button{border:0;border-radius:12px;padding:0 22px;font-weight:700;font-size:15px;color:#fff;cursor:pointer;background:#3c87ff;box-shadow:0 6px 24px rgba(60,135,255,.45)}
+.quick{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--mute);align-items:center}
+.quick button{font:600 13px var(--mono);color:#cdd6ff;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:999px;padding:5px 11px;cursor:pointer}
+.quick button:hover{border-color:rgba(82,152,255,.6)}
+#lookup{margin-top:26px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:26px 0}
+@media (max-width:860px){.grid{grid-template-columns:1fr}h1{font-size:42px}}
+.id{position:relative;border-radius:22px;padding:1px;background:linear-gradient(140deg,rgba(82,152,255,.6),rgba(255,255,255,.06) 45%,rgba(82,152,255,.3))}
+.id.sonnet{background:linear-gradient(140deg,rgba(255,150,100,.55),rgba(255,255,255,.06) 45%,rgba(82,152,255,.3))}
+.inner{border-radius:21px;padding:22px;background:linear-gradient(180deg,rgba(14,22,40,.97),rgba(8,13,26,.97));height:100%}
+.idtop{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;letter-spacing:1px;text-transform:uppercase;color:var(--mute);font-weight:600}
+.net{display:flex;gap:6px}.net span{border:1px solid var(--line);border-radius:6px;padding:3px 7px}
+.ens{margin:16px 0 4px;font:800 27px var(--mono);letter-spacing:-.5px;background:linear-gradient(90deg,#fff,#cfe3ff);-webkit-background-clip:text;background-clip:text;color:transparent;word-break:break-all}
+.sonnet .ens{background:linear-gradient(90deg,#fff,#ffd6c2);-webkit-background-clip:text;background-clip:text}
+.model{font-size:13px;color:var(--mute)}
+.row{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:20px}
+.lim{font-size:56px;font-weight:800;letter-spacing:-2px;line-height:.95;color:#fff;text-shadow:0 0 28px rgba(82,152,255,.6)}
+.sonnet .lim{text-shadow:0 0 28px rgba(255,150,100,.5)}
+.lim span{font-size:18px;color:var(--mute);letter-spacing:0;margin-left:6px;text-shadow:none;font-weight:700}
+.limlbl{font-size:12.5px;color:var(--mute);margin-top:6px}
+.badge{font-size:12.5px;font-weight:700;padding:7px 11px;border-radius:10px;white-space:nowrap}
+.b-ok{color:var(--green);background:rgba(56,227,154,.1);border:1px solid rgba(56,227,154,.35);box-shadow:0 0 18px rgba(56,227,154,.15)}
+.b-wait{color:var(--amber);background:rgba(255,204,102,.08);border:1px solid rgba(255,204,102,.35)}
+.b-bad{color:var(--red);background:rgba(255,107,122,.08);border:1px solid rgba(255,107,122,.35)}
+.tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 6px}
+.tier{border-radius:12px;padding:9px 11px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.tier small{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute);margin-bottom:3px}
+.tier b{font-size:16px}.t1 b{color:var(--green)}.t2 b{color:var(--amber)}.t3 b{color:var(--red)}
+.recs{margin-top:14px;border-radius:14px;background:rgba(0,0,0,.35);border:1px solid var(--line);padding:12px 14px;font:13px/1.85 var(--mono)}
+.rec{display:grid;grid-template-columns:1fr auto 16px;gap:12px}
+.rec .k{color:#7fb8ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rec .v{color:#fff;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}
+.rec .m{color:var(--green);text-align:right}.rec .m.w{color:var(--amber)}.rec .m.x{color:var(--red)}
+details summary{cursor:pointer;list-style:none;font-size:13px;color:var(--mute);margin-top:12px}details summary::-webkit-details-marker{display:none}
+details summary:hover{color:var(--ink)}
+.links{margin-top:12px;font-size:13px;color:var(--mute)}.links a{color:#a9d0ff}
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:8px 0 18px}
+@media (max-width:860px){.how{grid-template-columns:1fr}}
+.step{border:1px solid var(--line);border-radius:16px;padding:16px;background:var(--card)}
+.step i{font-style:normal;font:700 12px var(--mono);color:var(--cyan)}.step b{display:block;margin:6px 0 4px}.step span{font-size:13.5px;color:var(--mute);line-height:1.5}
+.note{font-size:12px;color:#6d7294;line-height:1.65;margin:10px 0 50px;max-width:820px}
+.empty{color:var(--mute);font-size:14px;padding:14px 16px;border:1px dashed var(--line);border-radius:14px}
 </style></head><body>
-<div class="hero"><div class="wrap">
-  <div class="top"><div class="brand"><img src="logo.svg" alt="">Hindsight · ENS</div><div id="status">loading…</div></div>
-  <h1>Each agent's ENS name carries its earned trust.</h1>
-  <p>Look up <b>hindsight-opus.eth</b> or <b>hindsight-sonnet.eth</b> in any ENS client and you get the agent's live earned limit, its graded record and where to verify it. A publisher recomputes the record from the agent's public Hedera log after every graded window and writes it into the name; this page resolves the names live and re-checks every value against Hedera. <a href="./">← back to the live timeline</a></p>
-</div></div>
-<div class="wrap"><div id="cards"></div>
-<p class="note">Names registered on Sepolia under ENSv2. Records live in an ENSv2 PermissionedResolver, where the publisher's key is granted only the text-record roles through Enhanced Access Control. In this demo the same key also owns both names; separate owner and publisher keys are the next step. Nothing on this page is hard-coded: the ENS values are resolved through the ENS Universal Resolver, and the HCS values are recomputed in your browser from the Hedera mirror node with the same ladder code the agents run under. ENS can lag one graded window (the publisher runs every 5 minutes).</p></div>
+<div class="wrap">
+  <div class="top"><a class="brand" href="./"><img src="logo.svg" alt="">Hindsight <b>× ENS</b></a><div id="status">loading</div></div>
+  <div class="eyebrow">🪪 ENSv2 · Sepolia · live</div>
+  <h1>Agents with a name 👋<br><em>and a track record.</em></h1>
+  <p class="lead">Every Hindsight agent has an ENS name. Resolve it and you get how far the agent is trusted right now: its earned limit and graded record, written from its public log on Hedera and checked again here, in your browser.</p>
+  <form class="search" id="f"><input id="q" value="hindsight-opus.eth" spellcheck="false" autocomplete="off" aria-label="ENS name"><button>🔎 Resolve</button></form>
+  <div class="quick">Try <button type="button" data-n="hindsight-opus.eth">hindsight-opus.eth</button><button type="button" data-n="hindsight-sonnet.eth">hindsight-sonnet.eth</button><span>or any .eth name</span></div>
+  <div id="lookup"></div>
+  <div class="grid" id="cards"></div>
+  <div class="how">
+    <div class="step"><i>01 · HEDERA</i><b>⚖️ Graded in public</b><span>Every forecast and score lands on HCS topic <a href="https://hashscan.io/testnet/topic/0.0.11727997" target="_blank" rel="noopener">0.0.11727997</a> before anything happens.</span></div>
+    <div class="step"><i>02 · ENS</i><b>✍️ Written to the name</b><span>A publisher recomputes each agent's record from that log and writes its ENS text records.</span></div>
+    <div class="step"><i>03 · ANYONE</i><b>🔍 Resolve and verify</b><span>Any ENS client can read it. This page also checks every value against Hedera.</span></div>
+  </div>
+  <p class="note">Names registered on Sepolia under ENSv2. Records live in an ENSv2 PermissionedResolver, where the publisher's key is granted only text-record roles through Enhanced Access Control; in this demo the same key also owns both names (separate keys are the next step). Nothing here is hard-coded: ENS values come from the ENS Universal Resolver, and the Hedera values are recomputed from the mirror node with the same ladder code the agents run under. ENS can lag one graded window (the publisher runs every 5 minutes). <a href="./">← Back to the live timeline</a></p>
+</div>
 <script src="ens.js"></script>
 </body></html>
