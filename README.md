@@ -4,7 +4,7 @@
 
 **An AI trading agent that has to earn its autonomy, one public prediction at a time.**
 
-Built for ETHGlobal (Dec 2026): shortlisted for live judging, top 20% of 595 projects, one month into crypto.
+Built for ETHGlobal Agentic Markets (Dec 2026): shortlisted for live judging, top 20% of 595 projects, one month into crypto.
 
 Say you hold some crypto and you'd like an AI agent to trade it for you. Today you have two bad options. Approve every trade yourself, and the agent saves you nothing. Or give it a fixed limit and hope. Neither tells you the one thing you need to know: *is this agent actually any good?*
 
