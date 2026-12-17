@@ -21,7 +21,7 @@ You can also hand the agent a trade of your own ("sell 100 HBAR"). You choose th
 - **Live log (HCS topic):** [`0.0.11727997`](https://hashscan.io/testnet/topic/0.0.11727997) on Hedera testnet
 - **Live timeline:** https://hindsight-lime-omega.vercel.app (reads the topic straight from the public mirror node; no server, no keys). To run it locally, open [`ui/index.html`](ui/index.html).
 
-The loop ran from 4 to 10 Dec 2026 (465 rounds) and is now stopped; the log and timeline stay public.
+The loop ran from 4 to 10 Dec 2026 (532 rounds, 531 graded windows per agent) and is now stopped; the log and timeline stay public.
 
 ---
 
